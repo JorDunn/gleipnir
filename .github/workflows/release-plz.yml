@@ -26,11 +26,13 @@ jobs:
       # first `v*` tag exists, name the last of them in the new form, in this
       # checkout only (never pushed). Without it, release-plz sees no tag for
       # 0.3.0 and would release it a second time as `v0.3.0`.
+      # `^{commit}` matters: the old tag is annotated, and `git describe` cannot use
+      # an alias that names the tag object.
       - name: Alias the last old-style release tag
         run: |
           if [ -z "$(git tag -l 'v[0-9]*')" ]; then
             old=$(git describe --tags --abbrev=0 --match 'saola-lockscreen-v*' 2>/dev/null || true)
-            if [ -n "$old" ]; then git tag "v${old#saola-lockscreen-v}" "$old"; fi
+            if [ -n "$old" ]; then git tag "v${old#saola-lockscreen-v}" "$old^{commit}"; fi
           fi
       # Skip prerelease versions — copied from saola-session's release-plz.yml
       # (which added this gate for exactly this repo's situation): while
@@ -83,7 +85,7 @@ jobs:
         run: |
           if [ -z "$(git tag -l 'v[0-9]*')" ]; then
             old=$(git describe --tags --abbrev=0 --match 'saola-lockscreen-v*' 2>/dev/null || true)
-            if [ -n "$old" ]; then git tag "v${old#saola-lockscreen-v}" "$old"; fi
+            if [ -n "$old" ]; then git tag "v${old#saola-lockscreen-v}" "$old^{commit}"; fi
           fi
       # Same prerelease gate as the release job above, for the mirror-image
       # reason (also copied from saola-session): with no tag and a `-dev`
