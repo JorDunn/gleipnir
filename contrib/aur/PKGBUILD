@@ -7,12 +7,12 @@
 # attaches the finished PKGBUILD to the release as an asset. (Not pushed to
 # the AUR — deliberately, for now.)
 
-pkgname=saola-lockscreen
+pkgname=gleipnir
 pkgver=@PKGVER@
 pkgrel=1
 pkgdesc='Session locker for the Saola desktop environment (niri, ext-session-lock-v1)'
 arch=('x86_64' 'aarch64')
-url='https://github.com/JorDunn/saola-lockscreen'
+url='https://github.com/JorDunn/gleipnir'
 license=('MIT OR Apache-2.0')
 # `ldd` on the release binary shows only libpam (via pam-sys2) plus the C
 # runtime — the iced stack dlopens the rest at runtime instead of linking it:
@@ -22,7 +22,13 @@ license=('MIT OR Apache-2.0')
 # pulse/udev modules, plus PAM.
 depends=('gcc-libs' 'glibc' 'pam' 'libxkbcommon' 'wayland' 'vulkan-icd-loader')
 optdepends=('rosec-bin: unlock the rosec vault automatically on screen unlock'
-            'saola-session: idle and before-sleep locking that spawns this locker')
+            'vordr: idle and before-sleep locking that spawns this locker')
+# The package was called saola-lockscreen. There is deliberately no
+# provides=saola-lockscreen: an old saola-session package that depends on that
+# name would then stay installed and call a program that no longer exists, so
+# the machine would not lock.
+conflicts=('saola-lockscreen')
+replaces=('saola-lockscreen')
 # git: the saola-theme dependency is a git dependency (pinned to a release
 # tag in Cargo.toml), so `cargo fetch` needs git available.
 makedepends=('cargo' 'git')
@@ -36,14 +42,13 @@ makedepends=('cargo' 'git')
 options=('!lto')
 # The PAM policy is user-editable system configuration (e.g. removing the
 # rosec line on a machine without rosec) — preserve local edits on upgrade.
-backup=('etc/pam.d/saola-lockscreen')
-source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/$pkgname-v$pkgver.tar.gz")
+backup=('etc/pam.d/midgard-lockscreen')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('SKIP')
 
-# GitHub archives of tag saola-lockscreen-vX.Y.Z unpack to
-# saola-lockscreen-saola-lockscreen-vX.Y.Z (repo name + full tag; the
-# leading-"v" strip GitHub applies to v-prefixed tags doesn't fire here).
-_srcdir="$pkgname-$pkgname-v$pkgver"
+# GitHub archives of tag vX.Y.Z unpack to gleipnir-X.Y.Z: GitHub drops the
+# leading "v" of a version tag from the directory name.
+_srcdir="$pkgname-$pkgver"
 
 prepare() {
   cd "$_srcdir"
@@ -73,10 +78,13 @@ check() {
 package() {
   cd "$_srcdir"
   install -Dm755 "target/release/$pkgname" "$pkgdir/usr/bin/$pkgname"
+  # The alias other programs start the locker by. Relative, so it resolves
+  # inside any root the package is unpacked into.
+  ln -s "$pkgname" "$pkgdir/usr/bin/midgard-lockscreen"
   # The PAM service file src/auth.rs authenticates against — without it PAM
   # denies every unlock attempt (see the file's own comments for why the
   # account stack is not optional).
-  install -Dm644 contrib/pam/saola-lockscreen "$pkgdir/etc/pam.d/saola-lockscreen"
+  install -Dm644 contrib/pam/midgard-lockscreen "$pkgdir/etc/pam.d/midgard-lockscreen"
   install -Dm644 LICENSE-MIT "$pkgdir/usr/share/licenses/$pkgname/LICENSE-MIT"
   install -Dm644 LICENSE-APACHE "$pkgdir/usr/share/licenses/$pkgname/LICENSE-APACHE"
 }

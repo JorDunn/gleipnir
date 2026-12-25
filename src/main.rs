@@ -1,4 +1,4 @@
-//! saola-lockscreen — the session locker for the Saola desktop.
+//! gleipnir — the session locker for the Saola desktop.
 //!
 //! A single binary crate (an app, not a library — no workspace), mirroring
 //! saola-panel's layout. It speaks **ext-session-lock-v1** via

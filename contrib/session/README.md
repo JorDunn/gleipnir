@@ -1,4 +1,4 @@
-# contrib/session — niri wiring for saola-lockscreen
+# contrib/session — niri wiring for gleipnir
 
 This directory is **files and docs only** — nothing here is installed
 automatically, and nothing in this repo ever runs `sudo` or any other
@@ -19,35 +19,35 @@ Arch package built from `contrib/aur/PKGBUILD` installs §1's file for you.
 ## 1. The PAM policy (needs root)
 
 **Retraction first.** Stage 4's handoff printed this command for Jordan to
-run:
+run (with the app's old name, kept here as it was printed):
 
 ```bash
 printf 'auth include system-auth\n' | sudo tee /etc/pam.d/saola-lockscreen
 ```
 
 **Do not run that command.** Stage 6's security review (`docs/REVIEW-v0.1.md`,
-finding H-2) found it cannot ever unlock the screen: `saola-lockscreen`'s
+finding H-2) found it cannot ever unlock the screen: the locker's
 `auth.rs` calls both `pam_authenticate()` and `pam_acct_mgmt()`, and an
 `auth`-only service file leaves the `account` stack empty, which makes
 `pam_acct_mgmt()` fail even for a correct password — and the surface would
 have shown "Wrong password." for it, indefinitely, while still spending the
 `pam_faillock` budget on the `auth` phase's own bookkeeping. Verified before
-writing this: `ls /etc/pam.d/saola-lockscreen` still reports *No such file or
-directory* on this machine, so nothing has actually broken yet — Jordan
+writing this: `ls /etc/pam.d/saola-lockscreen` reported *No such file or
+directory* on this machine, so nothing had broken — Jordan
 never ran the old command. Simply don't.
 
-The real file lives at `contrib/pam/saola-lockscreen` in this repo (see that
+The real file lives at `contrib/pam/midgard-lockscreen` in this repo (see that
 file's own comments for the full H-2 trace and the rosec `pam_exec` line's
 source). Install it with:
 
 ```bash
-sudo install -Dm644 contrib/pam/saola-lockscreen /etc/pam.d/saola-lockscreen
+sudo install -Dm644 contrib/pam/midgard-lockscreen /etc/pam.d/midgard-lockscreen
 ```
 
 Verify it landed correctly:
 
 ```bash
-cat /etc/pam.d/saola-lockscreen
+cat /etc/pam.d/midgard-lockscreen
 # Expect: auth include system-auth / account include system-auth / the
 # rosec pam_exec line — three non-comment lines, no `session` or
 # `password` stack (a locker never runs either phase).
@@ -61,7 +61,7 @@ test sequence **before** ever locking a real session.
 `contrib/session/saola-lock-before-sleep` (script) and
 `saola-lock-before-sleep.service` (a `systemd --user` unit) hold a
 `systemd-inhibit --what=sleep --mode=delay` lock across every suspend, so a
-lid-close or `systemctl suspend` cannot complete until `saola-lockscreen` has
+lid-close or `systemctl suspend` cannot complete until `gleipnir` has
 at least had a chance to start and ask the compositor to lock — see the
 script's own header comment for the full reasoning, the H-1 review finding
 it closes, and — importantly — what it **cannot** guarantee (there is no way
@@ -80,7 +80,7 @@ Verify it's running and holding the inhibitor correctly:
 
 ```bash
 systemctl --user status saola-lock-before-sleep
-systemd-inhibit --list   # should show a `sleep`/`delay` entry "who: saola-lockscreen"
+systemd-inhibit --list   # should show a `sleep`/`delay` entry "who: midgard-lockscreen"
 ```
 
 The one manual test that actually proves this works end to end is a real
@@ -109,16 +109,16 @@ mechanism this machine already uses for `saola-panel` and `swaybg` — see
 that file's existing `spawn-at-startup` lines):
 
 ```kdl
-spawn-at-startup "swayidle" "-w" "timeout" "300" "saola-lockscreen"
+spawn-at-startup "swayidle" "-w" "timeout" "300" "midgard-lockscreen"
 ```
 
-`-w` makes `swayidle` wait for `saola-lockscreen` to be spawned before
+`-w` makes `swayidle` wait for `midgard-lockscreen` to be spawned before
 considering the timeout handled (rather than firing it again immediately);
 `300` is five minutes — adjust to taste. Deliberately **not** wiring
 `swayidle`'s own `before-sleep` hook here: `saola-lock-before-sleep.service`
 (section 2) already owns the suspend case with `systemd-inhibit`'s stronger
 delay semantics, and adding a second before-sleep path would just be two
-codepaths racing to spawn the same process (harmless — `saola-lockscreen`
+codepaths racing to spawn the same process (harmless — `gleipnir`
 would simply already be running — but confusing to debug later).
 
 ## 4. Manual lock keybind
@@ -126,11 +126,11 @@ would simply already be running — but confusing to debug later).
 Add to `~/.config/niri/config.kdl`'s `binds { }` block:
 
 ```kdl
-Mod+Escape hotkey-overlay-title="Lock the Screen: saola-lockscreen" { spawn "saola-lockscreen"; }
+Mod+Escape hotkey-overlay-title="Lock the Screen: gleipnir" { spawn "midgard-lockscreen"; }
 ```
 
 This is unrelated to the crate's own `dev-unlock` feature's Escape handling
-(that Escape is read *inside* the locked surface, by `saola-lockscreen`
+(that Escape is read *inside* the locked surface, by `gleipnir`
 itself, only in nested-niri dev builds — see the root `CLAUDE.md`'s
 unlock-edge rule). `Mod+Escape` here is a normal niri keybind, read by niri
 itself while unlocked, that starts the locker — the same shape as the

@@ -205,7 +205,7 @@ pub fn load(path: &Path) -> Option<Handle> {
         Ok(metadata) => metadata,
         Err(err) => {
             eprintln!(
-                "saola-lockscreen: wallpaper {} is not readable ({err}) — falling back to ink",
+                "gleipnir: wallpaper {} is not readable ({err}) — falling back to ink",
                 path.display()
             );
             return None;
@@ -232,7 +232,7 @@ pub fn load(path: &Path) -> Option<Handle> {
         Ok(bytes) => bytes,
         Err(err) => {
             eprintln!(
-                "saola-lockscreen: wallpaper {} is not readable ({err}) — falling back to ink",
+                "gleipnir: wallpaper {} is not readable ({err}) — falling back to ink",
                 path.display()
             );
             return None;
@@ -241,7 +241,7 @@ pub fn load(path: &Path) -> Option<Handle> {
 
     let Some(image) = image::load_from_memory(&bytes).ok() else {
         eprintln!(
-            "saola-lockscreen: wallpaper {} could not be decoded as an image — falling back to ink",
+            "gleipnir: wallpaper {} could not be decoded as an image — falling back to ink",
             path.display()
         );
         return None;
@@ -251,7 +251,7 @@ pub fn load(path: &Path) -> Option<Handle> {
     let (width, height) = rgba.dimensions();
     if width == 0 || height == 0 {
         eprintln!(
-            "saola-lockscreen: wallpaper {} decoded to an empty image — falling back to ink",
+            "gleipnir: wallpaper {} decoded to an empty image — falling back to ink",
             path.display()
         );
         return None;
@@ -367,7 +367,7 @@ fn write_cache(path: &Path, bytes: &[u8]) {
     })();
     if let Err(err) = result {
         eprintln!(
-            "saola-lockscreen: could not write the wallpaper cache {} ({err}) — the next lock will decode from scratch again",
+            "gleipnir: could not write the wallpaper cache {} ({err}) — the next lock will decode from scratch again",
             path.display()
         );
     }
@@ -509,8 +509,7 @@ mod tests {
     /// the one thing [`load`] adds over [`decode`].
     #[test]
     fn missing_file_falls_back_to_none() {
-        let path =
-            std::env::temp_dir().join("saola-lockscreen-test-wallpaper-definitely-missing.png");
+        let path = std::env::temp_dir().join("gleipnir-test-wallpaper-definitely-missing.png");
         std::fs::remove_file(&path).ok();
 
         assert!(load(&path).is_none());

@@ -1,6 +1,6 @@
 #%PAM-1.0
-# PAM service file for saola-lockscreen (src/auth.rs's SERVICE constant).
-# Install as /etc/pam.d/saola-lockscreen — see contrib/session/README.md for
+# PAM service file for midgard-lockscreen, the alias of gleipnir (src/auth.rs's SERVICE constant).
+# Install as /etc/pam.d/midgard-lockscreen — see contrib/session/README.md for
 # the exact root command and why this supersedes an older interim command
 # from Stage 4's handoff.
 #

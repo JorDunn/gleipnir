@@ -2,12 +2,12 @@
 # saola-lock-before-sleep — locks the session before every suspend/hibernate.
 #
 # Stage 6's security review (docs/REVIEW-v0.1.md, finding H-1) found that
-# saola-lockscreen's own startup used to do a synchronous wallpaper decode
+# gleipnir's own startup used to do a synchronous wallpaper decode
 # *before* asking the compositor to lock — a real race against a
 # fire-and-forget "spawn the locker, then suspend" hook. Stage 7 fixed the
 # crate side of that (the decode is now an async Task, see wallpaper.rs and
 # main.rs's Stage 7 doc section), but the session-wiring side still needs
-# its own half of the fix: whatever spawns saola-lockscreen before a
+# its own half of the fix: whatever spawns gleipnir before a
 # suspend must not let the suspend proceed until the locker has at least
 # had a chance to come up. That is what this script is for.
 #
@@ -22,13 +22,13 @@
 # # What this can and cannot guarantee (read before trusting it)
 #
 # Per docs/REVIEW-v0.1.md finding L-3: iced_sessionlock discards the
-# ext_session_lock_v1 `locked`/`finished` events, so saola-lockscreen itself
+# ext_session_lock_v1 `locked`/`finished` events, so gleipnir itself
 # has no way to report "the compositor has actually hidden the desktop now"
 # to anything watching it — not to this script, not to any future
 # saola-session package. The GRACE_SECONDS wait below is therefore a coarse
 # proxy, not a confirmation: "the process is still alive N seconds after
 # being spawned", nothing more. It is bounded specifically so a stuck or
-# crashed locker cannot block suspend forever — if saola-lockscreen never
+# crashed locker cannot block suspend forever — if gleipnir never
 # comes up at all, this script still lets sleep proceed after the grace
 # period, on the reasoning that a laptop that fails to suspend is its own
 # kind of exposure (battery drain, a bag getting hot) and this crate's
@@ -42,7 +42,7 @@
 
 set -euo pipefail
 
-# How long to give saola-lockscreen to start and ask the compositor to lock
+# How long to give gleipnir to start and ask the compositor to lock
 # before this script lets the suspend it is holding back proceed anyway.
 # Generous next to Stage 7's fixed boot() (a config file read only, no image
 # decode — see this file's header comment), tight enough not to noticeably
@@ -50,14 +50,16 @@ set -euo pipefail
 GRACE_SECONDS=2
 
 lock_the_session() {
-    # pgrep matches the process's "comm", which Linux cuts to 15 characters.
+    # pgrep matches the process's "comm": the basename it was executed as, cut
+    # by Linux to 15 characters. A start through the midgard-lockscreen alias
+    # therefore shows as "midgard-lockscr", a direct start as "gleipnir".
     # -u: another user's locker does not lock this user's session.
-    if pgrep -u "$(id -u)" -x saola-lockscree >/dev/null; then
+    if pgrep -u "$(id -u)" -x 'gleipnir|midgard-lockscr' >/dev/null; then
         # Already running — a manual lock (Mod+Escape), or a previous cycle
         # whose locker never exited. Nothing to spawn, nothing to wait for.
         return
     fi
-    saola-lockscreen &
+    midgard-lockscreen &
     disown
     sleep "$GRACE_SECONDS"
 }
@@ -93,7 +95,7 @@ fi
 
 while true; do
     systemd-inhibit --what=sleep --mode=delay \
-        --who="saola-lockscreen" \
+        --who="midgard-lockscreen" \
         --why="lock the session before suspend" \
         "$0" --once
 done

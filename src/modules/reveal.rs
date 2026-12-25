@@ -258,7 +258,7 @@ impl std::fmt::Display for AttemptId {
 /// therefore the behaviour we want — "focus the password field on whichever
 /// output the compositor gives keys to" — rather than a collision.
 pub fn password_input_id() -> iced::advanced::widget::Id {
-    iced::advanced::widget::Id::new("saola-lockscreen-password")
+    iced::advanced::widget::Id::new("gleipnir-password")
 }
 
 // ---------------------------------------------------------------------------
@@ -434,7 +434,7 @@ fn resolve_avatar_from(
     // theme applies exactly that rule when it sets the flag.
     if let Some(path) = resolution.configured_failed {
         eprintln!(
-            "saola-lockscreen: avatar {} could not be loaded — falling back",
+            "gleipnir: avatar {} could not be loaded — falling back",
             path.display()
         );
     }

@@ -6,7 +6,7 @@ name: Release PKGBUILD
 # asset. Nothing is pushed to the AUR (deliberately, for now — when that
 # changes, KSXGitHub/github-actions-deploy-aur is the piece to add back).
 # Copied from saola-session's pkgbuild-release.yml (itself copied from
-# saola-panel's); only the tag prefix differs.
+# saola-panel's); only the tag form differs.
 #
 # Caveat inherited from release-plz.yml: events created with the default
 # workflow token do NOT trigger other workflows, so this only fires
@@ -19,7 +19,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to attach to (e.g. saola-lockscreen-v0.1.0)"
+        description: "Release tag to attach to (e.g. v0.4.0)"
         required: true
 
 permissions:
@@ -35,11 +35,11 @@ jobs:
           TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.tag }}
         run: |
           case "$TAG" in
-            saola-lockscreen-v*) ;;
-            *) echo "Not a saola-lockscreen release tag: $TAG" >&2; exit 1 ;;
+            v[0-9]*) ;;
+            *) echo "Not a gleipnir release tag: $TAG" >&2; exit 1 ;;
           esac
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "pkgver=${TAG#saola-lockscreen-v}" >> "$GITHUB_OUTPUT"
+          echo "pkgver=${TAG#v}" >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@v7
         with:

@@ -1358,6 +1358,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "151665d9be52f9bb40fc7966565d39666f2d1e69233571b71b87791c7e0528b3"
 
 [[package]]
+name = "gleipnir"
+version = "0.3.0"
+dependencies = [
+ "chrono",
+ "iced",
+ "iced_sessionlock",
+ "image",
+ "libc",
+ "pam-client2",
+ "saola-theme",
+ "serde_json",
+ "tokio",
+ "toml",
+ "ureq",
+ "zeroize",
+]
+
+[[package]]
 name = "glow"
 version = "0.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3563,24 +3581,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "93fc1dc3aaa9bfed95e02e6eadabb4baf7e3078b0bd1b4d7b6b0b68378900502"
 dependencies = [
  "winapi-util",
-]
-
-[[package]]
-name = "saola-lockscreen"
-version = "0.3.0"
-dependencies = [
- "chrono",
- "iced",
- "iced_sessionlock",
- "image",
- "libc",
- "pam-client2",
- "saola-theme",
- "serde_json",
- "tokio",
- "toml",
- "ureq",
- "zeroize",
 ]
 
 [[package]]
