@@ -50,7 +50,9 @@ set -euo pipefail
 GRACE_SECONDS=2
 
 lock_the_session() {
-    if pgrep -x saola-lockscreen >/dev/null; then
+    # pgrep matches the process's "comm", which Linux cuts to 15 characters.
+    # -u: another user's locker does not lock this user's session.
+    if pgrep -u "$(id -u)" -x saola-lockscree >/dev/null; then
         # Already running — a manual lock (Mod+Escape), or a previous cycle
         # whose locker never exited. Nothing to spawn, nothing to wait for.
         return
