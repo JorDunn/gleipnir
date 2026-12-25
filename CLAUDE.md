@@ -1,4 +1,4 @@
-# saola-lockscreen — agent instructions
+# gleipnir — agent instructions
 
 Session locker for Saola, a Linux desktop environment built in Rust. Closest sibling and
 convention source: [saola-panel](https://github.com/JorDunn/saola-panel) (the status
@@ -124,7 +124,7 @@ under `contrib/` in this repo and never installed directly. When such a file is 
 print the exact `install`/`cp` command for Jordan to run and verify himself — e.g.:
 
 ```bash
-sudo install -Dm644 contrib/pam/saola-lockscreen /etc/pam.d/saola-lockscreen
+sudo install -Dm644 contrib/pam/midgard-lockscreen /etc/pam.d/midgard-lockscreen
 ```
 
 Never guess at a root-owned file's contents either — where PAM/rosec wiring is
@@ -275,8 +275,12 @@ If release-guard goes red, someone loosened the cfg on the guard — that is a s
 finding (the unlock-edge rule), not a build problem to fix by deleting the job.
 `pkgbuild-release.yml` + `contrib/aur/PKGBUILD` (copied from the siblings' setup)
 attach a filled-in Arch PKGBUILD to each GitHub release; the package installs the
-binary, the PAM policy (`backup=`-protected), and licenses — saola-session's PKGBUILD
-depends on this package. Both release-plz jobs carry saola-session's prerelease gate:
+binary, its `midgard-lockscreen` symlink, the PAM policy (`backup=`-protected), and
+licenses. It replaces `saola-lockscreen` and deliberately does not provide it (see the
+PKGBUILD's comment); the session app (saola-session, to be `vordr`) must change with it.
+Release tags are `v<version>`; releases up to 0.3.0 were tagged `saola-lockscreen-v*`,
+and `release-plz.yml` still reads those as the baseline until the first `v*` tag. Both
+release-plz jobs carry saola-session's prerelease gate:
 they no-op while `Cargo.toml`'s version has a `-dev` suffix and wake up when it comes
 off — so tagging `0.1.0` is done by pushing the version change to `main`, and remains
 Jordan's call. Real-session testing (lock, suspend/resume via saola-session, PAM

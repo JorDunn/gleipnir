@@ -174,7 +174,7 @@ impl LockscreenConfig {
             Ok(config) => config,
             Err(err) => {
                 eprintln!(
-                    "saola-lockscreen: {} is not valid TOML ({err}) — using defaults",
+                    "gleipnir: {} is not valid TOML ({err}) — using defaults",
                     path.display()
                 );
                 Self::default()
@@ -230,7 +230,7 @@ fn warn_if_stale_kdl_sibling(toml_path: &Path) -> bool {
         return false;
     }
     eprintln!(
-        "saola-lockscreen: found {} but no {} — the config format moved to TOML and \
+        "gleipnir: found {} but no {} — the config format moved to TOML and \
          lockscreen.kdl is no longer read; copy its knobs (wallpaper, latitude, \
          longitude, avatar — same names) into {}, or delete it to stop seeing this \
          hint — using defaults for now",
@@ -349,16 +349,12 @@ fn read_number(table: &Table, name: &str) -> Option<f64> {
         Value::Integer(i) => *i as f64,
         Value::Float(f) => *f,
         _ => {
-            eprintln!(
-                "saola-lockscreen: lockscreen.toml: {name} = {value} is not a number — ignored"
-            );
+            eprintln!("gleipnir: lockscreen.toml: {name} = {value} is not a number — ignored");
             return None;
         }
     };
     if !number.is_finite() {
-        eprintln!(
-            "saola-lockscreen: lockscreen.toml: {name} = {value} is not a finite number — ignored"
-        );
+        eprintln!("gleipnir: lockscreen.toml: {name} = {value} is not a finite number — ignored");
         return None;
     }
     Some(number)
@@ -517,10 +513,7 @@ mod tests {
     #[test]
     fn garbage_file_falls_back_to_defaults() {
         let dir = std::env::temp_dir();
-        let path = dir.join(format!(
-            "saola-lockscreen-test-garbage-{}.toml",
-            std::process::id()
-        ));
+        let path = dir.join(format!("gleipnir-test-garbage-{}.toml", std::process::id()));
         std::fs::write(&path, "this is not = valid [[[ toml").unwrap();
 
         let config = LockscreenConfig::load_from(&path);
@@ -534,7 +527,7 @@ mod tests {
     /// defaults, not an error and not a panic.
     #[test]
     fn missing_file_falls_back_to_defaults() {
-        let path = std::env::temp_dir().join("saola-lockscreen-test-definitely-missing.toml");
+        let path = std::env::temp_dir().join("gleipnir-test-definitely-missing.toml");
         std::fs::remove_file(&path).ok();
 
         let config = LockscreenConfig::load_from(&path);
@@ -548,10 +541,8 @@ mod tests {
     /// part a test can assert on without capturing stderr.
     #[test]
     fn a_stale_kdl_sibling_is_reported() {
-        let dir = std::env::temp_dir().join(format!(
-            "saola-lockscreen-test-stale-kdl-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("gleipnir-test-stale-kdl-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let toml_path = dir.join("lockscreen.toml");
         let kdl_path = dir.join("lockscreen.kdl");
@@ -569,10 +560,8 @@ mod tests {
     /// stay silent.
     #[test]
     fn no_stale_kdl_sibling_is_not_reported() {
-        let dir = std::env::temp_dir().join(format!(
-            "saola-lockscreen-test-no-stale-kdl-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("gleipnir-test-no-stale-kdl-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let toml_path = dir.join("lockscreen.toml");
 

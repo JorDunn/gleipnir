@@ -1,7 +1,8 @@
-# saola-lockscreen
+# gleipnir
 
-The session locker for **Saola**, a Linux desktop environment written in Rust,
-targeting the **niri** Wayland compositor via `ext-session-lock-v1`. Themed entirely
+`gleipnir` (alias `midgard-lockscreen`, formerly `saola-lockscreen`) is the session
+locker for **Saola**, a Linux desktop environment written in Rust, targeting the **niri**
+Wayland compositor via `ext-session-lock-v1`. Themed entirely
 from [saola-theme](https://github.com/JorDunn/saola-theme) — the one place the Saola
 look is defined; this crate hardcodes no color or size of its own. Closest sibling:
 [saola-panel](https://github.com/JorDunn/saola-panel), the status bar, whose
@@ -55,9 +56,10 @@ compile-time guard is the backstop, not the primary control.
 
 ### Installing on Arch
 
-Not packaged yet — no `PKGBUILD` exists in this repo (unlike `saola-panel`'s
-`contrib/aur/`). Until then, `cargo build --release` and run the resulting binary
-directly, after completing [PAM setup](#pam-setup) below.
+Each GitHub release has a `PKGBUILD` attached, made from `contrib/aur/PKGBUILD`. Download
+it and run `makepkg -si`. The package is not on the AUR. If you use the old
+`saola-lockscreen` package, read
+[Upgrading from saola-lockscreen](#upgrading-from-saola-lockscreen) first.
 
 ### Build dependencies
 
@@ -70,27 +72,49 @@ directly, after completing [PAM setup](#pam-setup) below.
 
 ## PAM setup
 
-`saola-lockscreen` authenticates against the PAM service `saola-lockscreen`
-(`src/auth.rs`'s `SERVICE` constant → `/etc/pam.d/saola-lockscreen`). Install the real
-policy from this repo (root required — this command is for you to run, this repo never
-runs `sudo` itself):
+`gleipnir` authenticates against the PAM service `midgard-lockscreen`
+(`src/auth.rs`'s `SERVICE` constant → `/etc/pam.d/midgard-lockscreen`). The Arch package
+installs this file. For a manual install, use the policy from this repo (root required —
+this command is for you to run, this repo never runs `sudo` itself):
 
 ```bash
-sudo install -Dm644 contrib/pam/saola-lockscreen /etc/pam.d/saola-lockscreen
+sudo install -Dm644 contrib/pam/midgard-lockscreen /etc/pam.d/midgard-lockscreen
 ```
 
-**If you previously ran an interim command from an earlier draft of this project's
-setup instructions** (`printf 'auth include system-auth\n' | sudo tee
-/etc/pam.d/saola-lockscreen`) — **replace it with the command above.** That interim
-form has no `account` stack, which makes PAM's account check fail even for a correct
-password and shows "Wrong password." forever (Stage 6's security review, finding H-2,
-has the full trace). See `contrib/pam/saola-lockscreen`'s own comments for exactly why
-each line is there, including the rosec `pam_exec` line's source.
+The file needs both the `auth` and the `account` line. Without the `account` line, PAM's
+account check fails even for a correct password (Stage 6's security review, finding H-2,
+has the full trace). See `contrib/pam/midgard-lockscreen`'s own comments for why each
+line is there, including the rosec `pam_exec` line's source.
 
 `contrib/session/README.md` covers the rest of the session wiring this crate needs but
 does not install itself: locking before suspend, locking on idle, and a manual lock
 keybind — all `contrib/` scaffolding for a future `saola-session` package, per
 Architecture's design (this crate stays focused on the lock surface itself).
+
+## Upgrading from saola-lockscreen
+
+The app is now `gleipnir`. The package also installs `midgard-lockscreen`, a symlink to
+the program. Use that name when another program starts the locker.
+
+- **Do not upgrade while the screen is locked.** A running lock screen still asks for
+  the old PAM service, which the upgrade removes.
+- **Install `gleipnir` together with `vordr`, the renamed session app**, in one
+  `pacman` command. The old session app starts the lock screen by its old name. With
+  only one of the two renamed, the machine may not lock. `gleipnir` replaces the
+  `saola-lockscreen` package and does not provide that name.
+- **Log out and log in again immediately after you install both.** The session app that
+  is already running still starts `saola-lockscreen`, which is no longer installed. Until
+  you log in again, the machine does not lock when it is idle or goes to sleep.
+- **Change every key binding and idle command that starts `saola-lockscreen`** to start
+  `midgard-lockscreen`. Do the same for a `locker` setting in the session app.
+- If you installed the before-sleep script from `contrib/session/` by hand, install it
+  again. The old copy starts a program that no longer exists.
+- Old names are not read.
+- **`/etc/pam.d/saola-lockscreen` is not migrated.** If you edited it, make the same
+  edits in `/etc/pam.d/midgard-lockscreen` by hand. When `pacman` removes the old
+  package, it keeps an edited file as `/etc/pam.d/saola-lockscreen.pacsave`.
+- **Keep a TTY or an SSH session open for the first unlock**, so you have a second way
+  in.
 
 ## Configuring it
 

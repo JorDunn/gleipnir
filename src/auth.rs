@@ -79,7 +79,7 @@
 //! all freed within milliseconds — but "freed" is not "zeroed", and this
 //! comment exists so Stage 6's audit does not have to re-derive the list.
 //!
-//! # Missing `/etc/pam.d/saola-lockscreen`
+//! # Missing `/etc/pam.d/midgard-lockscreen`
 //!
 //! Stage 7 ships the real service file. Until then it does not exist, and
 //! Architecture requires that this produces "a visible auth error, not a
@@ -113,8 +113,8 @@ use pam_client2::{Context, ConversationHandler, ErrorCode, Flag};
 use zeroize::Zeroizing;
 
 /// The PAM service name this crate authenticates against
-/// (`/etc/pam.d/saola-lockscreen` — PLAN.md's Architecture decision).
-pub const SERVICE: &str = "saola-lockscreen";
+/// (`/etc/pam.d/midgard-lockscreen` — PLAN.md's Architecture decision).
+pub const SERVICE: &str = "midgard-lockscreen";
 
 /// Where libpam looks for a service's policy file, in its own precedence
 /// order. `/etc/pam.d` is the classic location; `/usr/lib/pam.d` is the
@@ -311,7 +311,7 @@ impl Account {
 
         let username = std::env::var("USER").unwrap_or_else(|_| "user".to_string());
         eprintln!(
-            "saola-lockscreen: could not read this user's passwd entry — falling back to \"{username}\""
+            "gleipnir: could not read this user's passwd entry — falling back to \"{username}\""
         );
         Account {
             display_name: username.clone(),
@@ -777,7 +777,7 @@ mod tests {
         );
     }
 
-    /// Architecture's "missing `/etc/pam.d/saola-lockscreen` must produce a
+    /// Architecture's "missing `/etc/pam.d/midgard-lockscreen` must produce a
     /// visible auth error": `/etc/pam.d/other`'s `pam_deny` returns the same
     /// `AUTH_ERR` a wrong password does, so without this discriminator the
     /// surface would tell Jordan his password was wrong when the real fix is
@@ -994,7 +994,7 @@ mod tests {
     #[test]
     fn service_probe_is_false_for_an_impossible_service() {
         assert!(!service_file_exists(
-            "saola-lockscreen-definitely-not-a-real-service"
+            "midgard-lockscreen-definitely-not-a-real-service"
         ));
     }
 
