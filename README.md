@@ -139,41 +139,58 @@ The [style guide](https://github.com/JorDunn/libmidgard/blob/libmidgard-v2.4.1/d
 
 ## Configuring it
 
-`~/.config/saola/lockscreen.toml`, entirely optional — every knob has a built-in
-default, and the file is read once at startup (no live reload; a locker's whole job is
-coming up correctly and staying that way, not watching a config file mid-lock). The
-directory resolves most-specific-first, the same chain `saola-panel`'s `panel.kdl`
-uses minus its `--config-dir` flag (a locker takes no CLI arguments — niri hands it no
-terminal to read flags from):
-
-1. `$SAOLA_CONFIG_DIR` — the Saola desktop's own variable
-2. `$XDG_CONFIG_HOME/saola` (the XDG base-directory spec)
-3. `~/.config/saola` (the spec's own fallback for an unset `$XDG_CONFIG_HOME`)
-
-An env var set to the empty string counts as unset, per the XDG spec's own rule.
+The settings are the `[lockscreen]` table of `~/.config/midgard/config.toml`, the file
+all Midgard apps share. The file, the table and every key in it are optional. The lock
+screen reads them once, at start, and never writes to the file.
 
 ```toml
+[lockscreen]
 wallpaper = "~/Pictures/wallpaper.png"
 latitude = 51.5074
 longitude = -0.1278
 avatar = "~/Pictures/me.png"
 ```
 
-| Knob | Default | Notes |
+| Key | Default | Notes |
 |---|---|---|
-| `wallpaper = "path"` | none — plain background | The wallpaper ground, cover-fit. Falls back to the theme's plain shell background on any unset/unreadable/undecodable path — never an error state. `~/`-prefixed paths expand against `$HOME`. |
-| `latitude` / `longitude` | none | Feeds the Open-Meteo outdoor-temperature fetch (see [Privacy](#privacy--known-limitations) below). Both must be set together — a lone one is treated as neither. Give each value as a TOML integer or a float — `inf` and `nan` are rejected. |
-| `avatar = "path"` | none | Overrides the reveal flow's avatar. Falls back to `~/.face`, then an initials disc built from your account's GECOS display name (or login name if GECOS is empty). `~/`-prefixed paths expand against `$HOME`. |
+| `wallpaper` | none (plain background) | A path. The wallpaper ground, cover-fit. A path that cannot be read or decoded gives the theme's plain shell background. A leading `~/` is your home folder. |
+| `latitude`, `longitude` | none | A TOML integer or float; `inf` and `nan` are refused. They feed the Open-Meteo outdoor temperature (see [Privacy](#privacy--known-limitations)). Set both: one alone counts as neither. |
+| `avatar` | none | A path. Replaces the avatar in the unlock prompt. Without it, `~/.face` is used, then a disc with your initials. A leading `~/` is your home folder. |
 
-The resilience contract (this crate is stricter than the panel's here — a lockscreen
-bug risks locking you out, not just a cosmetic bar glitch):
+The folder is `$MIDGARD_CONFIG_DIR`, else `$XDG_CONFIG_HOME/midgard`, else
+`~/.config/midgard`. Without a `config.toml` there, the system's
+`/etc/xdg/midgard/config.toml` (`$XDG_CONFIG_DIRS`) is read.
+
+A settings problem never stops the lock screen:
 
 | Situation | Result |
 |---|---|
-| No `lockscreen.toml` at all | Built-in defaults, silent |
-| No `lockscreen.toml`, but a `lockscreen.kdl` file is found | One `eprintln!` hint naming both files, then built-in defaults |
-| File present, not valid TOML at all | One `eprintln!` naming the file + the parse error, then the **whole file** falls back to defaults |
-| One knob's value is nonsense (a `latitude` that isn't a number, say) | A warning naming that knob; **only that field** defaults, the rest of the document still applies |
+| No file, or no `[lockscreen]` table | The defaults, silent |
+| A file that does not parse | The defaults, and one line on stderr with the file and the line |
+| A bad value in `[lockscreen]`, or `lockscreen` is not a table | The defaults for **the whole table**, and one line on stderr with the file and the line |
+| A file that cannot be read | The defaults, and one line on stderr |
+| A file that takes more than a second to read | The defaults, and one line on stderr |
+
+Unknown keys are ignored.
+
+### Moving old settings
+
+Earlier releases read `~/.config/saola/lockscreen.toml` (or a file in
+`$SAOLA_CONFIG_DIR` or `$XDG_CONFIG_HOME/saola`). That file is no longer read. To move
+your settings:
+
+1. Open `~/.config/midgard/config.toml`, or create it. Other apps use it too, so keep
+   what is already there.
+2. Add a `[lockscreen]` line, and copy the lines of `lockscreen.toml` below it. The key
+   names and values are the same.
+3. Delete `lockscreen.toml`. While it exists, the lock screen prints a reminder on
+   stderr.
+
+The same steps apply to an older `lockscreen.kdl`: write its values as TOML below
+`[lockscreen]`.
+
+The decoded wallpaper is cached in `$XDG_CACHE_HOME/midgard`, else `~/.cache/midgard`.
+You can delete the old cache, `~/.cache/saola/lockscreen-wallpaper.rgba`.
 
 ## Behaviour notes
 

@@ -440,10 +440,10 @@ struct Lockscreen {
 }
 
 impl Lockscreen {
-    /// Boot. `config::LockscreenConfig::load()` is the crate's one config
-    /// read for the whole process (Architecture: no live reload) — the
-    /// panel's "load before the runtime, never re-read mid-process"
-    /// pattern for a locker.
+    /// Boot. `config::LockscreenConfig::load()` is the crate's one settings
+    /// read for the whole process (Architecture: no live reload). It runs
+    /// before the session is locked, so it never fails and waits only a
+    /// bounded time: see `config`'s module documentation.
     ///
     /// `wallpaper`, `avatar` (Stage 4), and — since this stage — the
     /// temperature module's `latitude`/`longitude` are now all consumed
@@ -471,12 +471,24 @@ impl Lockscreen {
         let config = config::LockscreenConfig::load();
 
         let account = auth::Account::current();
-        let avatar = modules::reveal::resolve_avatar(config.avatar.as_deref(), &account);
         // The real authenticator. Behind an `Arc<dyn Authenticator>` so
         // `modules::reveal`'s tests can put a fake in its place — the whole
         // reason `auth.rs` defines a trait (Architecture's testing
         // strategy). A greeter would build one of these per offered user.
         let authenticator = Arc::new(auth::PamAuthenticator::for_account(&account));
+
+        Self::with_settings(config, account, authenticator)
+    }
+
+    /// The rest of [`Self::boot`], with what it reads from the system passed
+    /// in, so that a test can start the app on settings of its own and with a
+    /// fake authenticator.
+    fn with_settings(
+        config: config::LockscreenConfig,
+        account: auth::Account,
+        authenticator: Arc<dyn auth::Authenticator>,
+    ) -> (Self, Task<Message>) {
+        let avatar = modules::reveal::resolve_avatar(config.avatar.as_deref(), &account);
 
         let coordinates = Coordinates::from_config(config.latitude, config.longitude);
         let temperature = Temperature::new(coordinates);
@@ -1241,6 +1253,51 @@ mod tests {
         };
         let unlock = messages(app.update(answer.clone()));
         assert!(matches!(unlock[..], [Message::UnLock]), "{unlock:?}");
+    }
+
+    /// A `config.toml` that cannot be used changes nothing about the lock: the
+    /// app starts on the default settings, stays locked, and unlocks on a
+    /// correct password.
+    #[test]
+    fn a_broken_config_file_does_not_touch_locking_or_unlocking() {
+        let broken = [
+            "[lockscreen\n",
+            "lockscreen = 5\n",
+            "[lockscreen]\nwallpaper = 42\nlatitude = nan\n",
+            "\u{0}\u{1}not toml",
+        ];
+        for (number, contents) in broken.into_iter().enumerate() {
+            let dir = ConfigDir::new(&format!("broken-config-{number}"));
+            std::fs::create_dir_all(&dir.0).expect("create the scratch config dir");
+            std::fs::write(dir.0.join("config.toml"), contents).expect("write config.toml");
+            let file = midgard_config::Config::in_dir(&dir.0);
+            let settings = file.load::<config::LockscreenConfig>("lockscreen");
+            assert!(settings.error.is_some(), "{contents:?}");
+
+            let recorder = Arc::new(Recorder::default());
+            let account = auth::Account {
+                username: "test".into(),
+                display_name: "Test User".into(),
+            };
+            let (mut app, started) =
+                Lockscreen::with_settings(settings.settings, account, recorder.clone());
+            for message in messages(started) {
+                assert!(!matches!(message, Message::UnLock), "{contents:?}");
+                let _ = app.update(message);
+            }
+            assert!(app.follows_theme);
+            assert!(!app.reveal.is_awake());
+
+            let _ = send(&mut app, reveal::Message::Woke);
+            type_password(&mut app, "hunter2");
+            let attempt = send(&mut app, reveal::Message::Submitted);
+            assert_eq!(recorder.passwords(), ["hunter2"]);
+            let [answer] = &messages(attempt)[..] else {
+                panic!("expected one answer for {contents:?}");
+            };
+            let unlock = messages(app.update(answer.clone()));
+            assert!(matches!(unlock[..], [Message::UnLock]), "{unlock:?}");
+        }
     }
 
     #[test]
