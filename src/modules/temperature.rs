@@ -85,10 +85,10 @@ use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
 
-use iced::widget::text;
 use iced::{Element, Subscription};
-use saola_theme::convert::{display_font, ColorExt};
-use saola_theme::Theme;
+use midgard::theme::TypeRole;
+use midgard::widget::text::{role, TextTier};
+use midgard::{Chrome, Theme};
 
 /// Open-Meteo's forecast endpoint (Architecture: "outdoor temperature via
 /// Open-Meteo (no API key)"). `current=temperature_2m` is the one field this
@@ -260,18 +260,21 @@ impl Temperature {
     /// a widget into the centred `column!` when this returns `Some`, the
     /// same "absence is not a widget" shape `Lockscreen::view` already uses
     /// for the reveal stack. Styled identically to `modules::clock`'s date
-    /// line (same size/font/color tokens) — see this module's doc comment
+    /// line (same type role and text tier) — see this module's doc comment
     /// and `modules::clock`'s "Type choices" section: a de-emphasized
-    /// companion line, not a second focal point, and the style guide has no
-    /// dedicated "temperature" row any more than it has one for "date".
+    /// companion line, not a second focal point. The style guide has no
+    /// dedicated "temperature" role.
     pub fn view(&self, theme: &Theme) -> Option<Element<'_, Message>> {
         let celsius = self.celsius?;
         Some(
-            text(format_temperature(celsius))
-                .font(display_font(theme))
-                .size(theme.typography.size.panel_heading)
-                .color(theme.on_ink.secondary.into_iced())
-                .into(),
+            role(
+                theme,
+                Chrome::Shell,
+                TypeRole::Date,
+                TextTier::Secondary,
+                format_temperature(celsius),
+            )
+            .into(),
         )
     }
 }
@@ -377,7 +380,7 @@ mod tests {
         );
     }
 
-    /// Neither knob set — the ordinary "no `lockscreen.toml` weather config"
+    /// Neither knob set — the ordinary "no weather settings"
     /// case.
     #[test]
     fn neither_coordinate_is_unconfigured() {
@@ -527,11 +530,11 @@ mod tests {
             latitude: 0.0,
             longitude: 0.0,
         }));
-        assert!(temperature.view(&Theme::saola()).is_none());
+        assert!(temperature.view(&Theme::default()).is_none());
 
         let effect = temperature.update(Message::Fetched(Some(21.0)));
         assert!(matches!(effect, Effect::None));
-        assert!(temperature.view(&Theme::saola()).is_some());
+        assert!(temperature.view(&Theme::default()).is_some());
     }
 
     /// **The hide-on-failure transition Stage 5 was specifically asked to
@@ -545,10 +548,10 @@ mod tests {
             longitude: 0.0,
         }));
         temperature.update(Message::Fetched(Some(21.0)));
-        assert!(temperature.view(&Theme::saola()).is_some());
+        assert!(temperature.view(&Theme::default()).is_some());
 
         temperature.update(Message::Fetched(None));
-        assert!(temperature.view(&Theme::saola()).is_none());
+        assert!(temperature.view(&Theme::default()).is_none());
     }
 
     /// The unconfigured module never shows anything, no matter what — there
@@ -558,7 +561,7 @@ mod tests {
     #[test]
     fn unconfigured_module_never_renders() {
         let temperature = Temperature::new(None);
-        assert!(temperature.view(&Theme::saola()).is_none());
+        assert!(temperature.view(&Theme::default()).is_none());
     }
 
     // ---- Formatting ---------------------------------------------------------

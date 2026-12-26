@@ -99,65 +99,48 @@
 //!   cannot see: the user has already resubmitted, so the machine *is* back
 //!   in `Authenticating` and would otherwise unlock on the wrong answer.
 //!
-//! # §7 / §6 styling: everything now comes from `saola-theme`
+//! # Styling: everything comes from `libmidgard`
 //!
-//! §7: avatar (config `avatar`, else `~/.face`, else an initials disc), the
-//! GECOS display name, a password field "styled like the rosec prompt's
-//! input (§6 pill, subtle-fill, primary-ivory text)", and accent-light error
-//! copy on failure. `~/.config/rosec/config.toml`'s `[prompt.theme]` was
-//! read for the kinship: `input_background = "#FFFFF012"` is
-//! `on_ink.fill_subtle`, `input_text = "#FFFFF0"` is `on_ink.primary`,
-//! `accent_color`/`border_color` are `palette.accent`.
-//!
-//! This module used to compose three of those looks locally, because
-//! `saola-theme` v0.5.0 had no helper for them: a subtle-fill password
-//! field (`field_style`), an initials disc (`disc_style`), and the §2 awake
-//! scrim (`awake_scrim`). All three were then **ported upstream from this
-//! file** and shipped in `saola-theme` v0.13.0, so the local copies are
-//! gone and this module calls the design system instead:
+//! Avatar (config `avatar`, else `~/.face`, else an initials disc), the GECOS
+//! display name, a password field, and error copy on failure. Every color,
+//! shape and size comes from the selected theme, for `Chrome::Shell`:
 //!
 //! - [`style::text_input::prompt`] / [`style::text_input::prompt_rejected`]
-//!   — the §6 pill over the rosec prompt's quiet `fill_subtle` recess, with
-//!   the accent ring on focus and the accent-light ring in every state once
-//!   a password has been rejected.
-//! - [`style::container::disc`] — `style::container::tile`'s recipe at
-//!   `radii.pill`, which closes a square container into a circle. Used by
-//!   [`saola_theme::avatar::view`], which is itself the port of this
-//!   module's old avatar arm.
-//! - [`style::container::scrim`] with [`style::container::ScrimKind`] —
-//!   `main.rs` layers `ScrimKind::LockAwake` under the prompt and
-//!   `ScrimKind::LockRest` at rest.
+//!   — the quiet-fill field for a prompt on a scrim, ringed in
+//!   `status.danger` once a password has been rejected.
+//! - [`midgard::avatar::view`] — the photo or the initials disc. The
+//!   [`resolve_avatar`] wrapper below supplies `$HOME`, this crate's decoder
+//!   (`wallpaper::decode`) and the stderr warning the design-system crate
+//!   deliberately does not emit.
+//! - [`style::container::scrim`] — `main.rs` layers `ScrimKind::LockAwake`
+//!   under the prompt and `ScrimKind::LockRest` at rest.
 //!
-//! The avatar itself moved too: [`saola_theme::avatar::Avatar`] is this
-//! module's old `Avatar` enum, and [`resolve_avatar`] below is the thin
-//! lockscreen-side wrapper that supplies `$HOME`, this crate's decoder
-//! (`wallpaper::decode`) and the stderr warning the design-system crate
-//! deliberately does not emit.
+//! Sizes are named tokens — `sizes.avatar_lock` (the avatar circle),
+//! `sizes.field_lock` (the field height) and `sizes.lock_stack_gap` (the
+//! avatar → name → field rhythm). There is no hex and no bare number in the
+//! view code.
 //!
-//! Sizes are named tokens now as well — `sizes.avatar_lock` (the avatar
-//! circle), `sizes.field_lock` (the §6 60–64 px field height),
-//! `sizes.lock_stack_gap` (the avatar → name → field rhythm) and
-//! `typography.size.avatar_initials` — each minted upstream from the
-//! derivations this file used to spell out at its use sites. There is no
-//! hex and no bare number in this file.
+//! The ported helpers began in this file and moved upstream; older comments
+//! that say "accent-light error copy" mean the theme's error color.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use iced::widget::text::LineHeight;
-use iced::widget::{column, text, text_input};
+use iced::widget::{column, text_input};
 use iced::{Element, Length, Subscription};
-use saola_theme::convert::{ui_font, ui_font_regular, ColorExt};
-use saola_theme::{style, Surface, Theme};
+use midgard::theme::TypeRole;
+use midgard::widget::text::{error, role, TextTier};
+use midgard::{style, Chrome, Theme};
 
 /// §7's avatar — a decoded photo, or an initials disc. Re-exported rather
-/// than re-declared: this enum *was* this module's, and `saola-theme`
-/// v0.13.0 adopted it verbatim so the future greeter draws the same thing
-/// (see [`saola_theme::avatar`]'s own module docs). `main.rs` keeps
+/// than re-declared: this enum *was* this module's, and the design-system
+/// crate adopted it verbatim so the future greeter draws the same thing
+/// (see [`midgard::avatar`]'s own module docs). `main.rs` keeps
 /// importing it from here, because the lockscreen-side resolution wrapper
 /// ([`resolve_avatar`]) lives here too.
-pub use saola_theme::avatar::Avatar;
+pub use midgard::avatar::Avatar;
 
 use crate::auth::{Account, AuthFuture, Authenticator, Outcome, Password};
 
@@ -192,7 +175,7 @@ pub const AUTH_ABANDON_AFTER: Duration = Duration::from_secs(60);
 const AUTH_HINT_COPY: &str = "Still checking…";
 
 /// The copy shown after the user abandons an attempt at
-/// [`AUTH_ABANDON_AFTER`]. It is error copy (accent-light, §1) because from
+/// [`AUTH_ABANDON_AFTER`]. It is error copy (`status.danger`) because from
 /// the user's side the attempt did fail — it just failed by never
 /// answering.
 const AUTH_ABANDONED_COPY: &str = "Authentication took too long. Try again.";
@@ -382,20 +365,20 @@ pub enum State {
 /// see the Stage 3 handoff's "read the config once" gotcha).
 ///
 /// A three-line wrapper over [`Avatar::resolve`], which is this module's own
-/// former `resolve` after `saola-theme` v0.13.0 adopted it. The wrapper
+/// former `resolve` after `libmidgard` adopted it. The wrapper
 /// exists because the design-system crate deliberately keeps three things
 /// out of itself, and all three are the lockscreen's to supply:
 ///
 /// 1. **`$HOME`.** The theme takes it as a parameter so its own precedence
 ///    tests never touch the environment; the read belongs to the app.
-/// 2. **The decoder.** `saola-theme` has no `image` dependency and must not
+/// 2. **The decoder.** `libmidgard` has no `image` dependency and must not
 ///    grow one. `wallpaper::decode` is shared here rather than re-derived
 ///    because its `Handle::from_rgba` output is the one handle variant
 ///    `iced_wgpu`'s cache resolves *synchronously* (see `wallpaper.rs`'s
 ///    doc comment for the live-confirmed account), which matters even more
 ///    for the avatar than for the wallpaper: it appears at the exact moment
 ///    the user interacts, and a one-frame-late avatar reads as a flash.
-/// 3. **The warning.** [`saola_theme::avatar::Resolution`] returns the
+/// 3. **The warning.** [`midgard::avatar::Resolution`] returns the
 ///    "configured path failed" case as *data* rather than writing to
 ///    anyone's stderr; printing it is this binary's job.
 ///
@@ -409,7 +392,7 @@ pub fn resolve_avatar(configured: Option<&Path>, account: &Account) -> Avatar {
 
 /// [`resolve_avatar`] with `$HOME` injected instead of read, so the §7
 /// precedence stays unit-testable without touching the environment — the
-/// same discipline `config.rs`'s `config_dir_from` uses.
+/// same discipline `config.rs`'s `old_config_dir` uses.
 fn resolve_avatar_from(
     configured: Option<&Path>,
     display_name: &str,
@@ -420,7 +403,7 @@ fn resolve_avatar_from(
     // `MAX_DIMENSION`, a *pixel* cap applied after decoding, so there is no
     // existing byte budget for an avatar to agree with. The cap matters
     // because every candidate path is user-controlled and read before the
-    // user has authenticated — see `saola_theme::avatar`'s "Bounded read".
+    // user has authenticated — see `midgard::avatar`'s "Bounded read".
     let resolution = Avatar::resolve(
         configured,
         display_name,
@@ -433,10 +416,10 @@ fn resolve_avatar_from(
     // `~/.face` is the normal case for most systems and says nothing. The
     // theme applies exactly that rule when it sets the flag.
     if let Some(path) = resolution.configured_failed {
-        eprintln!(
-            "gleipnir: avatar {} could not be loaded — falling back",
+        crate::config::warn(format_args!(
+            "avatar {} could not be loaded — falling back",
             path.display()
-        );
+        ));
     }
 
     resolution.avatar
@@ -454,7 +437,7 @@ pub struct Reveal {
     /// The live password buffer. Zeroized on every replacement and on every
     /// clear — see `auth.rs`'s password-lifetime accounting.
     password: Password,
-    /// §1-compliant error copy (accent-light on ink), or `None`.
+    /// Error copy, drawn in the theme's `status.danger`, or `None`.
     error: Option<String>,
     /// The non-fatal "this is taking a while" note (M-3), or `None`. Set by
     /// the stopwatch in [`State::Authenticating`] and cleared on every exit
@@ -788,22 +771,40 @@ impl Reveal {
     /// The §7 revealed stack: avatar, display name, password field, and the
     /// error line when there is one. `main.rs` only calls this when
     /// [`Self::is_awake`]; at rest there is nothing here to draw.
-    pub fn view(&self, theme: &Theme) -> Element<'_, Message> {
-        // The whole avatar arm — photo cover-fit, initials on a
-        // `container::disc`, the `center_x`/`center_y`-not-`Fill` gotcha —
-        // now lives in `saola_theme::avatar::view`, ported from this file so
-        // the greeter draws an identical badge. `sizes.avatar_lock` (88) is
-        // the token minted for the diameter this module used to state as
-        // `hit_target_touch * 2.0`.
-        let avatar = saola_theme::avatar::view(theme, &self.avatar, theme.sizes.avatar_lock);
+    ///
+    /// `opacity` is below 1 only during the wake fade (`modules::wake`), and
+    /// then `theme`'s colors are already faded to it: it is passed for the one
+    /// thing no color reaches, the avatar photo.
+    pub fn view(&self, theme: &Theme, opacity: f32) -> Element<'_, Message> {
+        // The whole avatar arm (photo cover-fit, or initials on a disc) lives
+        // in `midgard::avatar::view`, so the greeter draws an identical badge.
+        let size = theme.sizes.avatar_lock;
+        let avatar = match &self.avatar {
+            // `avatar::view` has no opacity. While the fade runs, draw the
+            // photo here; the `stack` cuts the cover-fit image to its slot on
+            // the software renderer too.
+            Avatar::Photo(handle) if opacity < 1.0 => iced::widget::stack![
+                iced::widget::Space::new().width(size).height(size),
+                iced::widget::image(handle.clone())
+                    .width(size)
+                    .height(size)
+                    .content_fit(iced::ContentFit::Cover)
+                    .border_radius(theme.geometry.radius.avatar)
+                    .opacity(opacity),
+            ]
+            .into(),
+            avatar => midgard::avatar::view(theme, Chrome::Shell, avatar, size),
+        };
 
-        // §3: "IBM Plex Sans — all interface text. Everything you scan."
-        // The clock and date above are already the screen's two permitted
-        // serif elements, so the name is sans by rule, not by taste.
-        let name = text(&self.account.display_name)
-            .font(ui_font(theme))
-            .size(theme.typography.size.launcher_input)
-            .color(theme.on_ink.primary.into_iced());
+        // "IBM Plex Sans — all interface text": the name is in the UI family.
+        // `InputLarge` is the role the field below it uses too.
+        let name = role(
+            theme,
+            Chrome::Shell,
+            TypeRole::InputLarge,
+            TextTier::Primary,
+            &self.account.display_name,
+        );
 
         // The field is disabled exactly when a PAM attempt is in flight:
         // `on_input`/`on_submit` are `None` in `Authenticating`, which is
@@ -818,8 +819,8 @@ impl Reveal {
         let field = text_input("", self.password.displayable())
             .id(password_input_id())
             .secure(true)
-            .font(ui_font_regular(theme))
-            .size(theme.typography.size.launcher_input)
+            .font(midgard::convert::font(theme, TypeRole::InputLarge))
+            .size(theme.typography.role(TypeRole::InputLarge).size)
             .padding(field_padding(theme))
             .width(Length::Fixed(theme.sizes.popover_width))
             .style(field_style(theme, self.error.is_some()))
@@ -841,16 +842,10 @@ impl Reveal {
             // plausible number.
             .spacing(theme.sizes.lock_stack_gap);
 
-        if let Some(error) = &self.error {
-            // §1: "accent-light — accent-coloured text on ink only (hints,
-            // error copy, prompt highlights)". Severity is carried by the
-            // wording; there is no danger colour in this system.
-            stack = stack.push(
-                text(error)
-                    .font(ui_font_regular(theme))
-                    .size(theme.typography.size.body)
-                    .color(theme.palette.accent_light.into_iced()),
-            );
+        if let Some(copy) = &self.error {
+            // A wrong password is status: `status.danger`, the color of the
+            // field's rejected ring. The wording carries the severity too.
+            stack = stack.push(error(theme, Chrome::Shell, copy.as_str()));
         }
 
         // M-3's "the surface is alive" note. It takes the same slot as the
@@ -860,26 +855,17 @@ impl Reveal {
         // error already cleared) — so this `push` never stacks a second
         // line under the first.
         //
-        // It is **not** error copy, and must not read as any: §1's neutral
-        // ramp has a role for exactly this — `on_ink.tertiary`,
-        // "Tertiary text / metadata" — so the note sits a step below the
-        // name and the field instead of shouting in accent-light next to
-        // "Wrong password."
-        //
-        // TODO(saola-theme): this names a token directly because
-        // `saola_theme::style` has no `text` helper module at all (v0.15.0
-        // ships style helpers for containers, inputs, buttons and the rest,
-        // but text colour is applied by naming a palette/`on_ink` role at
-        // the call site — the error line above does the same). If a
-        // `style::text` module ever lands, both of these lines should move
-        // onto it rather than keep reaching for tokens by hand.
+        // It is **not** error copy, and must not read as any: it takes the
+        // tertiary text tier, so the note sits a step below the name and the
+        // field instead of shouting next to "Wrong password."
         if let Some(hint) = self.hint {
-            stack = stack.push(
-                text(hint)
-                    .font(ui_font_regular(theme))
-                    .size(theme.typography.size.body)
-                    .color(theme.on_ink.tertiary.into_iced()),
-            );
+            stack = stack.push(role(
+                theme,
+                Chrome::Shell,
+                TypeRole::Body,
+                TextTier::Tertiary,
+                hint,
+            ));
         }
 
         stack.into()
@@ -930,8 +916,8 @@ pub fn event_to_message(event: &iced::Event) -> Option<Message> {
 
 /// Vertical padding that makes the password field `sizes.field_lock` tall.
 ///
-/// `sizes.field_lock` (62) is the token for §6's "60–64px on lock/greeter"
-/// field, and `style::text_input::prompt`'s own docs name it as the height
+/// `sizes.field_lock` (62) is the token for the lock/greeter field height,
+/// and `style::text_input::prompt`'s own docs name it as the height
 /// to pair the style with. iced 0.14's `text_input` has **no `.height`**,
 /// though: its height is the value text's line height plus the vertical
 /// padding, and nothing else (read out of `iced_widget-0.14.2`'s
@@ -940,7 +926,7 @@ pub fn event_to_message(event: &iced::Event) -> Option<Message> {
 /// padding). So the only way to *adopt* the token rather than approximate
 /// it is to solve for the padding that produces it.
 ///
-/// The horizontal padding stays `sizes.popover_padding` — §6's content
+/// The horizontal padding stays `sizes.popover_padding` — the content
 /// padding, and what this field has always used.
 ///
 /// `max(0.0)` guards the case where a future type token grows past the
@@ -948,7 +934,7 @@ pub fn event_to_message(event: &iced::Event) -> Option<Message> {
 /// nonsense layout, and this module has no runtime `panic!` budget to spend
 /// on finding out.
 fn field_padding(theme: &Theme) -> iced::Padding {
-    let text_size = theme.typography.size.launcher_input;
+    let text_size = theme.typography.role(TypeRole::InputLarge).size;
     // `LineHeight::default()` is what `text_input` uses when the caller sets
     // none — the same default this widget is already getting.
     let line_height = LineHeight::default().to_absolute(text_size.into()).0;
@@ -967,15 +953,15 @@ fn field_padding(theme: &Theme) -> iced::Padding {
 /// A closure rather than a straight `if` at the call site because the two
 /// helpers return *different* opaque types: they are only interchangeable
 /// once both are called, which is what this wrapper arranges. Both are this
-/// module's former `field_style`, ported into `saola-theme` v0.13.0 —
-/// `prompt_rejected` draws the accent-light ring in every interactive
+/// module's former `field_style`, ported into `libmidgard` —
+/// `prompt_rejected` draws the `status.danger` ring in every interactive
 /// status, so a wrong password keeps saying so while the user retypes.
 fn field_style(
     theme: &Theme,
     rejected: bool,
 ) -> impl Fn(&iced::Theme, text_input::Status) -> text_input::Style {
-    let prompt = style::text_input::prompt(theme, Surface::Ink);
-    let prompt_rejected = style::text_input::prompt_rejected(theme, Surface::Ink);
+    let prompt = style::text_input::prompt(theme, Chrome::Shell);
+    let prompt_rejected = style::text_input::prompt_rejected(theme, Chrome::Shell);
 
     move |iced_theme, status| {
         if rejected {
@@ -989,6 +975,7 @@ fn field_style(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use midgard::theme::Mode;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     // ---- Fakes -----------------------------------------------------------
@@ -1784,9 +1771,9 @@ mod tests {
     // ---- Avatar ----------------------------------------------------------
     //
     // The candidate ordering, the initials rules and the
-    // configured-path-failed flag are `saola-theme`'s tests now (they were
+    // configured-path-failed flag are `libmidgard`'s tests now (they were
     // ported from this file along with the code, and
-    // `saola_theme::avatar`'s own test module asserts the same cases
+    // `midgard::avatar`'s own test module asserts the same cases
     // verbatim). What is still this crate's to prove is the *wiring* of
     // `resolve_avatar_from`: that it passes `$HOME` through, that a bad
     // configured path still falls through rather than failing, and that the
@@ -1822,36 +1809,48 @@ mod tests {
 
     // ---- Size derivations ------------------------------------------------
 
+    /// Every built-in theme in both modes.
+    fn built_in_themes() -> [Theme; 4] {
+        [
+            Theme::index(Mode::Light),
+            Theme::index(Mode::Dark),
+            Theme::classic(Mode::Light),
+            Theme::classic(Mode::Dark),
+        ]
+    }
+
     /// The one place this module still computes a size rather than naming a
     /// token: [`field_padding`] exists only to make the field come out
     /// `sizes.field_lock` tall, because iced 0.14's `text_input` has no
-    /// `.height`. If that arithmetic drifts, §6's "60–64px on lock/greeter"
-    /// silently stops holding — so it is asserted rather than trusted.
+    /// `.height`. If that arithmetic drifts, the field height silently stops
+    /// holding — so it is asserted rather than trusted.
     #[test]
     fn the_password_field_is_field_lock_tall() {
-        let theme = Theme::saola();
-        let padding = field_padding(&theme);
-        let line_height = LineHeight::default()
-            .to_absolute(theme.typography.size.launcher_input.into())
-            .0;
+        for theme in built_in_themes() {
+            let padding = field_padding(&theme);
+            let line_height = LineHeight::default()
+                .to_absolute(theme.typography.role(TypeRole::InputLarge).size.into())
+                .0;
 
-        let height = line_height + padding.top + padding.bottom;
-        assert!(
-            (height - theme.sizes.field_lock).abs() < 0.01,
-            "field is {height}px tall, expected sizes.field_lock ({})",
-            theme.sizes.field_lock
-        );
+            let height = line_height + padding.top + padding.bottom;
+            assert!(
+                (height - theme.sizes.field_lock).abs() < 0.01,
+                "field is {height}px tall, expected sizes.field_lock ({})",
+                theme.sizes.field_lock
+            );
+        }
     }
 
-    /// The horizontal half of the same padding is §6's content padding,
+    /// The horizontal half of the same padding is the content padding,
     /// untouched by the height solve above.
     #[test]
     fn the_password_field_keeps_popover_padding_horizontally() {
-        let theme = Theme::saola();
-        let padding = field_padding(&theme);
+        for theme in built_in_themes() {
+            let padding = field_padding(&theme);
 
-        assert_eq!(padding.left, theme.sizes.popover_padding);
-        assert_eq!(padding.right, theme.sizes.popover_padding);
+            assert_eq!(padding.left, theme.sizes.popover_padding);
+            assert_eq!(padding.right, theme.sizes.popover_padding);
+        }
     }
 
     // ---- Message hygiene -------------------------------------------------
