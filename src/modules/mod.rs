@@ -21,3 +21,4 @@
 pub mod clock;
 pub mod reveal;
 pub mod temperature;
+pub mod wake;
