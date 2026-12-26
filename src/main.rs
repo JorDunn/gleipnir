@@ -4,7 +4,8 @@
 //! saola-panel's layout. It speaks **ext-session-lock-v1** via
 //! `iced_sessionlock` (the waycrate sibling of the panel's `iced_layershell`
 //! binding), authenticates through PAM, and is styled per the design
-//! system's style guide §7 "Lock surface". See `PLAN.md`'s Architecture
+//! system's style guide (libmidgard, `design/MIDGARD-STYLE-GUIDE.md`,
+//! "Lock"). See `PLAN.md`'s Architecture
 //! section for the full state machine and the binding security rules
 //! (unlock-edge, panic surface, secret hygiene) that every later stage must
 //! hold to.
@@ -20,9 +21,8 @@
 //! This stage replaces that stub with the real `iced_sessionlock`
 //! application. There is still no reveal-flow UI (Stage 4) or wallpaper
 //! (Stage 3): every output shows a solid ink surface, painted from
-//! `saola-theme`'s own `style::container::ink_surface` helper (never a
-//! hardcoded hex — see that helper's doc comment for why it's already the
-//! exact "shell surface: always ink" style the panel's bar uses).
+//! `libmidgard`'s `style::container::surface` helper for `Chrome::Shell`
+//! (never a hardcoded hex): the shell ground of the selected theme.
 //!
 //! ## How `iced_sessionlock` differs from the panel's `iced_layershell`
 //!
@@ -258,10 +258,9 @@
 //! Between the wallpaper and the centred content there is now a style guide
 //! §2 scrim, always present and switching kind with the state: the
 //! `scrim.lock_rest` gradient for "Lock / greeter at rest", and the flat
-//! `scrim.lock_awake` for "Lock / greeter awake (prompt shown)". (Until the
-//! saola-theme v0.14.0 bump this crate drew the awake scrim only and left
-//! the wallpaper untreated at rest — §2's table always specified both; the
-//! rest entry is a gradient and there was no helper for one.) The reveal
+//! `scrim.lock_awake` for "Lock / greeter awake (prompt shown)". (Until
+//! `libmidgard` had a helper for the gradient, this crate drew the awake
+//! scrim only.) The reveal
 //! stack itself is pushed into the same centred `column!` the clock lives
 //! in, below the date, which is also where Stage 5's temperature line goes.
 //!
@@ -341,6 +340,7 @@ mod config;
 mod modules;
 mod wallpaper;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -348,7 +348,8 @@ use iced::widget::{column, container, image, stack, Space};
 use iced::{Center, ContentFit, Element, Fill, Task};
 use iced_sessionlock::application;
 use iced_sessionlock::to_session_message;
-use saola_theme::{style, to_iced_theme, Theme};
+use midgard::live::WatchOptions;
+use midgard::{style, to_iced_theme, Chrome, Theme};
 
 use modules::reveal::{Effect, Reveal};
 use modules::temperature::{Coordinates, Temperature};
@@ -394,12 +395,10 @@ fn main() -> iced_sessionlock::Result {
 
 /// The lockscreen's whole state. Stage 3 adds the wallpaper handle and the
 /// (stateless) clock module; the reveal-flow state Stage 4 needs is still
-/// absent. `theme` is kept on `Lockscreen` rather than read fresh in `view`
-/// because Stage 7's config work (`colors { }` overrides, mirroring the
-/// panel) will need to apply overrides to a theme built once at boot, the
-/// same shape the panel's `Panel::theme` established.
+/// absent. `theme` is kept on `Lockscreen` rather than read fresh in `view`:
+/// it is loaded once, at boot (see [`load_theme`]).
 struct Lockscreen {
-    theme: Theme,
+    theme: Arc<Theme>,
     /// The §7 wallpaper ground. Starts `None` at `Self::boot` (Stage 7,
     /// H-1: the decode must not run before the compositor is asked to
     /// lock) and is filled in later by `Message::WallpaperLoaded`, once
@@ -450,8 +449,8 @@ impl Lockscreen {
     /// three touch the filesystem or libc, and none of them may run on the
     /// UI thread once the surface is up.
     ///
-    /// `Theme::saola()` is the design system's built-in default,
-    /// unmodified (Stage 7's `colors { }` override work is still ahead).
+    /// The theme and mode come from `~/.config/midgard/theme.toml`, read once
+    /// here (see [`load_theme`]).
     ///
     /// Returns `(Self, Task<Message>)`, not a bare `Self` — see this file's
     /// Stage 5 doc section for why: `modules::temperature`'s boot-time fetch
@@ -489,7 +488,7 @@ impl Lockscreen {
         };
 
         let lockscreen = Self {
-            theme: Theme::saola(),
+            theme: load_theme(None),
             wallpaper: None,
             wallpaper_warmup: 0,
             clock: modules::clock::Clock,
@@ -499,15 +498,15 @@ impl Lockscreen {
         (lockscreen, Task::batch([initial_fetch, wallpaper_task]))
     }
 
-    /// Bridges our `saola_tokens::Theme` into the `iced::Theme` the
-    /// renderer wants, exactly like the panel's `Panel::theme` (see that
-    /// function's doc comment for the ThemeFn plumbing) — `to_iced_theme`
-    /// maps `palette.ink` onto iced's `background`, which is what makes the
-    /// *default* clear-to-background pass already paint ink (see
+    /// Bridges our `midgard::Theme` into the `iced::Theme` the renderer
+    /// wants, exactly like the panel's `Panel::theme` (see that function's
+    /// doc comment for the ThemeFn plumbing) — `to_iced_theme` maps the shell
+    /// ground's `surface.base` onto iced's `background`, which is what makes
+    /// the *default* clear-to-background pass already paint the ground (see
     /// `Lockscreen::view` below for why we still paint it explicitly rather
     /// than depending on that).
     fn theme(&self) -> iced::Theme {
-        to_iced_theme(&self.theme)
+        to_iced_theme(&self.theme, Chrome::Shell)
     }
 
     /// `Message::UnLock` never actually reaches this function in practice —
@@ -638,9 +637,10 @@ impl Lockscreen {
     /// clock/date on top, `Fill`/`Fill` at every layer so each covers the
     /// whole output regardless of that output's resolution or scale.
     ///
-    /// Teaching note (kept from Stage 2, still true): the ink layer is
+    /// Teaching note (kept from Stage 2, still true): the ground layer
+    /// ("ink" below and in older comments: the shell ground of the theme) is
     /// painted explicitly rather than leaning on the fact that
-    /// `Lockscreen::theme`'s background already happens to be ink (iced
+    /// `Lockscreen::theme`'s background already happens to be that color (iced
     /// clears every surface to the theme's background color before drawing
     /// — see `iced_core::theme::default`). That equivalence is real today
     /// but is an implementation detail of how `iced::Theme` derives its
@@ -649,10 +649,10 @@ impl Lockscreen {
     /// the wallpaper's actual fallback (see the module doc comment's point
     /// 1), not a decorative background that happens to match.
     fn view(&self, _window: iced::window::Id) -> Element<'_, Message> {
-        let ink = container(Space::new().width(Fill).height(Fill))
+        let ground = container(Space::new().width(Fill).height(Fill))
             .width(Fill)
             .height(Fill)
-            .style(style::container::ink_surface(&self.theme));
+            .style(style::container::surface(&self.theme, Chrome::Shell));
 
         // The centred stack: clock/date always, then (Stage 5) the
         // temperature line when there is one to show, then the reveal
@@ -679,7 +679,7 @@ impl Lockscreen {
             .center_x(Fill)
             .center_y(Fill);
 
-        let mut layers = stack![ink];
+        let mut layers = stack![ground];
         if let Some(wallpaper) = &self.wallpaper {
             layers = layers.push(
                 image(wallpaper.clone())
@@ -688,25 +688,21 @@ impl Lockscreen {
                     .content_fit(ContentFit::Cover),
             );
         }
-        // Style guide §2's scrim table gives the lock surface *two* entries,
-        // and the surface is always in one of them — so there is always a
-        // scrim, only its kind changes:
+        // The style guide's "Scrims over the wallpaper" table gives the lock
+        // surface *two* entries, and the surface is always in one of them —
+        // so there is always a scrim, only its kind changes:
         //
-        // - At rest: "Lock / greeter at rest", the one gradient scrim in the
-        //   system (`ScrimKind::LockRest` / the `scrim.lock_rest` token) —
-        //   ink at .18 down the top edge, nearly clear (.02) at 34% where
-        //   the clock sits, ink at .34 along the bottom. It keeps the clock
-        //   legible over a bright wallpaper without hiding the image, which
-        //   is why §7's "clock, date, temperature centred, nothing else" is
-        //   about *content*, not about leaving the wallpaper untreated.
-        // - Awake: "Lock / greeter awake (prompt shown)", the flat
-        //   rgba(12,10,0,0.62) `ScrimKind::LockAwake`.
+        // - At rest: `ScrimKind::LockRest`, the one gradient scrim in the
+        //   system. It keeps the clock legible over a bright wallpaper
+        //   without hiding the image, which is why "clock, date, temperature
+        //   centred, nothing else" is about *content*, not about leaving the
+        //   wallpaper untreated.
+        // - Awake (prompt shown): the flat `ScrimKind::LockAwake`.
         //
         // Either way it sits above the wallpaper and below the content, so
         // the clock and the prompt both read against a treated image rather
-        // than against whatever the wallpaper happens to be. Both are the
-        // `saola_theme` helper now; this crate's local `awake_scrim` was
-        // ported upstream in saola-theme v0.13.0.
+        // than against whatever the wallpaper happens to be. The tint and
+        // alphas are the selected theme's; this crate does not change them.
         let scrim = if self.reveal.is_awake() {
             style::container::ScrimKind::LockAwake
         } else {
@@ -716,7 +712,7 @@ impl Lockscreen {
             container(Space::new().width(Fill).height(Fill))
                 .width(Fill)
                 .height(Fill)
-                .style(style::container::scrim(&self.theme, scrim)),
+                .style(style::container::scrim(&self.theme, Chrome::Shell, scrim)),
         );
 
         layers.push(centred).into()
@@ -790,6 +786,23 @@ impl Lockscreen {
             warmup,
         ])
     }
+}
+
+/// The theme to draw with, from the Midgard config directory (`config_dir`,
+/// or the one `$MIDGARD_CONFIG_DIR` / `~/.config/midgard` names).
+///
+/// Never fails: a missing or broken selection or theme file gives the built-in
+/// default theme, so a theme problem cannot stop the app from locking.
+///
+/// `portal: false` because `boot` runs *before* the session is locked (see
+/// the H-1 note in this file's module doc comment), and asking the desktop
+/// portal for the color scheme can wait up to 250 ms. So with mode `auto`,
+/// the theme's own default mode is used.
+fn load_theme(config_dir: Option<PathBuf>) -> Arc<Theme> {
+    midgard::live::initial_with(&WatchOptions {
+        config_dir,
+        portal: false,
+    })
 }
 
 /// Turns a `modules::temperature::Effect` into the `iced::Task` `update`
@@ -876,5 +889,74 @@ impl std::fmt::Debug for Message {
             Message::WallpaperWarmed => f.write_str("WallpaperWarmed"),
             Message::UnLock => f.write_str("UnLock"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use midgard::theme::Mode;
+
+    /// A scratch Midgard config directory, removed on drop. Tests never read
+    /// or write the real `~/.config/midgard`.
+    struct ConfigDir(PathBuf);
+
+    impl ConfigDir {
+        /// The directory is not created: see [`ConfigDir::select`].
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("gleipnir-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            ConfigDir(dir)
+        }
+
+        /// Create the directory with this `theme.toml`.
+        fn select(&self, theme_toml: &str) {
+            std::fs::create_dir_all(&self.0).expect("create the scratch config dir");
+            std::fs::write(self.0.join("theme.toml"), theme_toml).expect("write theme.toml");
+        }
+
+        fn load(&self) -> Arc<Theme> {
+            load_theme(Some(self.0.clone()))
+        }
+    }
+
+    impl Drop for ConfigDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn the_selected_theme_and_mode_are_loaded() {
+        let dir = ConfigDir::new("selected");
+        dir.select("theme = \"classic\"\nmode = \"dark\"\n");
+        let theme = dir.load();
+        assert_eq!((theme.id.as_str(), theme.mode), ("classic", Mode::Dark));
+    }
+
+    #[test]
+    fn a_broken_selection_file_still_gives_the_default_theme() {
+        let dir = ConfigDir::new("broken-selection");
+        dir.select("theme = [not toml");
+        assert_eq!(dir.load().id, "index");
+    }
+
+    #[test]
+    fn a_broken_theme_file_still_gives_the_default_theme() {
+        let dir = ConfigDir::new("broken-theme");
+        dir.select("theme = \"mine\"\n");
+        let themes = dir.0.join("themes");
+        std::fs::create_dir_all(&themes).expect("create the themes dir");
+        std::fs::write(themes.join("mine.toml"), "schema = [").expect("write mine.toml");
+        assert_eq!(dir.load().id, "index");
+    }
+
+    #[test]
+    fn a_missing_config_dir_still_gives_a_theme() {
+        let dir = ConfigDir::new("missing");
+        // Only "it returns a usable theme" is this crate's to assert: with no
+        // file of its own the loader reads the system-wide selection, which
+        // differs between machines.
+        assert!(!dir.load().id.is_empty());
     }
 }

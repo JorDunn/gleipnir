@@ -3,22 +3,22 @@
 `gleipnir` (alias `midgard-lockscreen`, formerly `saola-lockscreen`) is the session
 locker for **Saola**, a Linux desktop environment written in Rust, targeting the **niri**
 Wayland compositor via `ext-session-lock-v1`. Themed entirely
-from [saola-theme](https://github.com/JorDunn/saola-theme) — the one place the Saola
-look is defined; this crate hardcodes no color or size of its own. Closest sibling:
+from [libmidgard](https://github.com/JorDunn/libmidgard), which draws it with the theme and
+mode you select (see [Theme](#theme)); this crate hardcodes no color or size of its own. Closest sibling:
 [saola-panel](https://github.com/JorDunn/saola-panel), the status bar, whose
 conventions (module pattern, repo layout, PLAN.md-driven history) this crate copies.
 
-Style guide §7 "Lock surface", the binding spec: wallpaper ground; clock, date, and
+The binding spec is the "Lock" surface of the
+[Midgard style guide](https://github.com/JorDunn/libmidgard/blob/libmidgard-v2.4.1/design/MIDGARD-STYLE-GUIDE.md): wallpaper ground; clock, date, and
 temperature centred; nothing else at rest. Click or any key reveals an avatar, the
 user's display name, and a password field. Authentication is PAM, run on a blocking
 thread so the UI never stalls.
 
-<!-- screenshot: at rest — cover-fit wallpaper, centred serif clock (168px) and date,
-     an optional "NN°" temperature line below, nothing else on screen -->
+<!-- screenshot: at rest — cover-fit wallpaper, centred clock and date, an optional
+     "NN°" temperature line below, nothing else on screen -->
 
-<!-- screenshot: revealed — the §2 dimming scrim over the wallpaper, avatar (photo or
-     initials disc) → display name → password field pill, styled like the rosec
-     prompt's input -->
+<!-- screenshot: revealed — the dimming scrim over the wallpaper, avatar (photo or
+     initials disc) → display name → password field -->
 
 ## Running it
 
@@ -116,6 +116,26 @@ the program. Use that name when another program starts the locker.
 - **Keep a TTY or an SSH session open for the first unlock**, so you have a second way
   in.
 
+## Theme
+
+The lock screen uses the theme and mode that `~/.config/midgard/theme.toml` selects
+(`$MIDGARD_CONFIG_DIR/theme.toml` when that variable is set):
+
+```toml
+theme = "classic"   # "index" (default) or "classic", or the id of your own theme
+mode = "dark"       # "light", "dark" or "auto"
+```
+
+- The theme is read once, when the lock screen starts. A change while the screen is
+  locked applies the next time.
+- Start does not ask the desktop portal, so that it never delays the lock. With
+  `mode = "auto"`, the lock screen therefore uses the theme's default mode, not the
+  system setting.
+- A missing or broken `theme.toml` or theme file never stops the lock screen: it uses
+  the built-in default theme.
+
+The [style guide](https://github.com/JorDunn/libmidgard/blob/libmidgard-v2.4.1/design/MIDGARD-STYLE-GUIDE.md#10-configuration) describes the file.
+
 ## Configuring it
 
 `~/.config/saola/lockscreen.toml`, entirely optional — every knob has a built-in
@@ -140,7 +160,7 @@ avatar = "~/Pictures/me.png"
 
 | Knob | Default | Notes |
 |---|---|---|
-| `wallpaper = "path"` | none — ink | §7's wallpaper ground, cover-fit. Falls back to the theme's ink surface on any unset/unreadable/undecodable path — never an error state. `~/`-prefixed paths expand against `$HOME`. |
+| `wallpaper = "path"` | none — plain background | The wallpaper ground, cover-fit. Falls back to the theme's plain shell background on any unset/unreadable/undecodable path — never an error state. `~/`-prefixed paths expand against `$HOME`. |
 | `latitude` / `longitude` | none | Feeds the Open-Meteo outdoor-temperature fetch (see [Privacy](#privacy--known-limitations) below). Both must be set together — a lone one is treated as neither. Give each value as a TOML integer or a float — `inf` and `nan` are rejected. |
 | `avatar = "path"` | none | Overrides the reveal flow's avatar. Falls back to `~/.face`, then an initials disc built from your account's GECOS display name (or login name if GECOS is empty). `~/`-prefixed paths expand against `$HOME`. |
 
@@ -165,9 +185,9 @@ bug risks locking you out, not just a cosmetic bar glitch):
   practice, and considered an acceptable trade (Stage 6's review, finding L-2).
 - **The idle-timeout and Escape both return to the at-rest clock**, clearing the typed
   password and any error copy, after 30 seconds of no input on a revealed prompt.
-- **A failed attempt shows accent-light error copy** (never any part of the password —
+- **A failed attempt shows error copy in the theme's danger color** (never any part of the password —
   every error string is a fixed template plus a bare PAM error-code name) and clears the
-  field, per §7.
+  field.
 
 ## Privacy & known limitations
 
@@ -197,15 +217,11 @@ bug risks locking you out, not just a cosmetic bar glitch):
 
 ## Design language (binding)
 
-The lock surface is a **shell surface: always ink** — the same rule the panel's bar
-follows, never toggled to paper. Every color and size comes from
-[saola-theme](https://github.com/JorDunn/saola-theme)'s tokens; the code hardcodes
-none. See [`docs/`](docs/) and this repo's `CLAUDE.md` for the binding style-guide
-references (§1 palette, §3 typography, §6 shape, §7 the lock surface itself) and the
-handful of style helpers composed locally from tokens because `saola-theme` v0.5.0
-doesn't yet expose them upstream (a subtle-fill text input variant, a pill-radius disc
-container, the awake scrim) — flagged in `src/modules/reveal.rs`'s doc comment as
-`saola-theme` candidates, not permanent local forks.
+The lock surface is a **shell surface**: every style helper gets `Chrome::Shell`, and the
+selected theme decides whether that is light or dark. Every color, shape and size comes from
+[libmidgard](https://github.com/JorDunn/libmidgard)'s theme; the code hardcodes none. The
+[style guide at 2.4.1](https://github.com/JorDunn/libmidgard/blob/libmidgard-v2.4.1/design/MIDGARD-STYLE-GUIDE.md)
+and this repo's `CLAUDE.md` are the binding references.
 
 ## Docs
 
@@ -216,7 +232,7 @@ fixing.
 
 ## Credits
 
-- [saola-theme](https://github.com/JorDunn/saola-theme) — the design system this crate
+- [libmidgard](https://github.com/JorDunn/libmidgard) — the design system this crate
   is themed from entirely; every color, size, and typography choice on screen traces
   back to it.
 - [saola-panel](https://github.com/JorDunn/saola-panel) — the status bar this crate's

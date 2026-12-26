@@ -12,17 +12,15 @@ license = "MIT OR Apache-2.0"
 dev-unlock = []
 
 [dependencies]
-# `tag` and `version` must move together: `version` names the crate version
-# inside the tagged checkout, and cargo errors loudly if they disagree — see
-# saola-panel's Cargo.toml for the full history of why that's the point, not
-# a nuisance. Pinned to v0.15.0: that release carries the lock-surface
-# helpers this crate originally grew locally and upstream then adopted
-# (`avatar::{Avatar, Resolution}`, `style::container::disc` / `scrim`,
-# `style::text_input::prompt` / `prompt_rejected`) plus the sizes those
-# helpers need (`avatar_lock`, `field_lock`, `lock_stack_gap`, `ring`,
-# `hairline`). saola-panel still pins v0.5.0 as of 2026-09-06, so the two
-# apps no longer read one token set until the panel bumps too.
-saola-theme = { git = "https://github.com/JorDunn/saola-theme", tag = "saola-theme-v0.15.0", version = "0.15.0" }
+# The Midgard design system (imported as `midgard`). `tag` and `version` must
+# move together: `version` names the crate version inside the tagged checkout,
+# and cargo errors loudly if they disagree. Bumping the pin is a deliberate,
+# reviewed change; update the style guide links in README.md and CLAUDE.md
+# with it.
+#
+# `live` adds `midgard::live`, which loads the theme the user selected in
+# `~/.config/midgard/theme.toml`. It needs iced's `tokio` executor (below).
+libmidgard = { git = "https://github.com/JorDunn/libmidgard", tag = "libmidgard-v2.4.1", version = "2.4.1", features = ["live"] }
 # Same feature set as the panel's `iced` line, for the same reasons (see
 # saola-panel/Cargo.toml's comment on this line): `tokio` gives the app a
 # runtime the PAM conversation's `spawn_blocking` and (Stage 5) the
@@ -94,7 +92,7 @@ libc = "0.2"
 # one-shot derive error would (this replaces the identical reasoning the old
 # `kdl = "6.7.1"` line above gave for hand-walking KDL). **Pinned at the
 # `0.9` line, not the newer `1.x`**, for the same reason as the greeter's
-# Cargo.toml: `saola-tokens` (via the `saola-theme` dependency above) already
+# Cargo.toml: `midgard-theme` (via the `libmidgard` dependency above) already
 # depends on `toml = "0.9"` and is compiled into this binary regardless, so
 # matching the line lets Cargo unify onto that one already-resolved crate
 # instead of building a second major version beside it — `cargo tree -i toml`

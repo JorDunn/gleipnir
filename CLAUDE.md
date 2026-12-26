@@ -3,16 +3,19 @@
 Session locker for Saola, a Linux desktop environment built in Rust. Closest sibling and
 convention source: [saola-panel](https://github.com/JorDunn/saola-panel) (the status
 bar) — this file is derived from its `CLAUDE.md`. Themed from
-[saola-theme](https://github.com/JorDunn/saola-theme). Target compositor: **niri**
+[libmidgard](https://github.com/JorDunn/libmidgard). Target compositor: **niri**
 (`ext-session-lock-v1`). Stack: stable iced 0.14 + `iced_sessionlock` 0.19.1 (the
 waycrate sibling of the panel's `iced_layershell`), PAM via `pam-client2`.
 
-The design source of truth is `~/Developer/saola-theme/design/SAOLA-STYLE-GUIDE.md`,
-§7 "Lock surface" especially — wallpaper ground; clock, date, temperature centred;
+The design source of truth is the
+[Midgard style guide at 2.4.1](https://github.com/JorDunn/libmidgard/blob/libmidgard-v2.4.1/design/MIDGARD-STYLE-GUIDE.md),
+the "Lock" surface especially — wallpaper ground; clock, date, temperature centred;
 nothing else at rest; click reveals avatar → name → password. Full context and the
 decisions behind this crate live in this repo's `PLAN.md` — its **Architecture** section
 is binding and every stage subagent must read it before making changes; this file is
-the second required read.
+the second required read. (Where `PLAN.md` or a source comment names "ink",
+"accent-light" or a § of the old Saola guide, the theme's roles and the guide above
+apply.)
 
 ## Commands
 
@@ -73,7 +76,7 @@ Idle ──click/keypress──▶ Revealed ──Enter──▶ Authenticating 
   re-open the hole.
 - Password buffers are `zeroize`d immediately after the conversation consumes them.
 - No `panic!`/`unwrap`/`expect` on any runtime path (clippy-enforced at Stage 6's
-  review): errors surface as §1-compliant error copy (accent-light `#F6A06B` on ink) and
+  review): errors surface as error copy in the theme's `status.danger` and
   reset the machine to `Revealed`. A locker's two failure modes, in order of severity,
   are "session exposed" and "user locked out" — niri's own failure mode (a crashed
   locker keeps the session locked, recoverable via VT switch) is the safety net this
@@ -91,27 +94,34 @@ a dev-only path reachable without the cfg. Stage 6's review enumerates every pat
 unlock call as its first audit item; anything beyond PAM-ok and this cfg edge is a
 finding.
 
-### §7 Lock surface (binding for UI stages)
+### Lock surface (binding for UI stages)
 
-Wallpaper ground (config path, cover-fit; ink fallback `#0C0A00`). Centred stack: clock
-(§3: large, tabular numerals), date, temperature — nothing else at rest. Click or any
-key reveals: avatar (config override, else `~/.face`, else an initials disc), user's
-display name (GECOS), password field styled like the rosec prompt's input (§6 pill,
-subtle-fill `#FFFFF012`, primary-ivory text). Failed attempt: accent-light error copy,
-field cleared, machine back to `Revealed`.
+Wallpaper ground (config path, cover-fit; the theme's plain shell background as the
+fallback). Centred stack: clock (`TypeRole::Clock`), date and temperature
+(`TypeRole::Date`) — nothing else at rest. Click or any key reveals: avatar (config
+override, else `~/.face`, else an initials disc), user's display name (GECOS), password
+field (`text_input::prompt`). Failed attempt: error copy in `status.danger`, field ringed
+and cleared, machine back to `Revealed`.
 
-## Design language (binding — the theme crate is the authority)
+## Design language (binding — libmidgard is the authority)
 
-- The lock surface is a **shell surface: always ink** (`Surface::Ink`), same rule as the
-  panel's bar.
-- **Zero hardcoded colors or sizes.** Every value comes from `saola_theme::tokens` and
-  every widget style from `saola_theme::style` helpers. If a needed style doesn't exist,
-  add it to saola-theme (its own `CLAUDE.md` governs that repo) — don't restyle locally.
+- The lock surface is a **shell surface: every style helper gets `Chrome::Shell`**, the
+  same rule as the panel's bar. The theme and mode come from
+  `~/.config/midgard/theme.toml`; never branch on light or dark.
+- **Zero hardcoded colors, shapes or sizes.** Every value comes from the resolved
+  `midgard::Theme` (`midgard::theme`) and every widget style from `midgard::style`
+  helpers. The scrims are drawn as the theme gives them. If a needed style doesn't exist,
+  add it to libmidgard (its own `CLAUDE.md` governs that repo) — don't restyle locally.
+- The theme is loaded once, at boot, without the desktop portal
+  (`live::initial_with`, `portal: false`): `boot` runs before the session is locked, so
+  it must not wait for anything, and no theme problem may stop the app from locking.
+- For a live test, set `MIDGARD_CONFIG_DIR` to a scratch folder with its own
+  `theme.toml`; never write to `~/.config/midgard`.
 - Jordan is newer to Rust: comment the non-obvious (async ownership, PAM conversation
   plumbing, sessionlock surface setup) as teaching notes; prefer explicit code over
   clever abstraction.
-- Out of scope for this crate: the greeter (§7 "Greeter = Lock plus user/session
-  lists" — a future binary that reuses `auth.rs`/`modules::reveal`) and session wiring
+- Out of scope for this crate: the greeter ("the lock screen without temperature, plus
+  user tiles" — a future binary that reuses `auth.rs`/`modules::reveal`) and session wiring
   beyond `contrib/` files (`saola-session` — a real sibling repo since 2026-08 — owns
   idle/before-sleep as a component and depends on this package; this repo's
   `contrib/session/` files remain only as the standalone fallback, see their README).
@@ -197,15 +207,10 @@ kill %1   # or: pkill -f 'niri -c /tmp/nested-niri.kdl'
 
 ## Conventions
 
-- The `saola-theme` dependency is pinned to a release tag (currently
-  `tag = "saola-theme-v0.15.0"`, with a matching `version`). Bumping it is a deliberate,
-  reviewed change — never switch to `branch = "main"`. The lock-surface helpers and size
-  tokens that were ported upstream *from this crate* (`avatar::{Avatar, view}`,
-  `container::disc`/`scrim`, `text_input::prompt`, plus
-  `sizes.avatar_lock`/`field_lock`/`lock_stack_gap`) arrived at v0.13.0/v0.14.0; v0.15.0
-  is additive only (`avatar::placeholder`, `sizes.avatar_glyph`, for the greeter), and
-  this crate does not use the new API. saola-panel still pins v0.5.0 as of 2026-09-06,
-  so the two apps no longer read one token set until the panel bumps.
+- The `libmidgard` dependency is pinned to a release tag (currently
+  `tag = "libmidgard-v2.4.1"`, with a matching `version`, feature `live`). Bumping it is a
+  deliberate, reviewed change — never switch to `branch = "main"`. Update the style guide
+  links with every bump. `live` needs iced's `tokio` feature.
 - **PAM crate: `pam-client2`.** Survey (2026-08-02) of the three live options on
   crates.io:
   - `pam` (1wilkens/pam, MIT/Apache dual license) — last published 2023-11-01.

@@ -23,35 +23,17 @@
 //! the exact slot. This module only owns the clock and date lines' layout
 //! relative to each other, never their position on the screen.
 //!
-//! # Type choices (§3 — recorded here for the greeter, which reuses them)
+//! # Type choices (recorded here for the greeter, which reuses them)
 //!
-//! - **Clock**: `typography.size.lock_clock` (168px), the display (serif)
-//!   face at its `weight.display` — the one row the style guide's own scale
-//!   table names explicitly ("Lock clock | Serif 400 · 168px · -0.025em |
-//!   Tabular numerals"). Tabular numerals are free: see `saola-theme`'s
-//!   `docs/decisions/tabular-numerals.md` — IBM Plex's lining figures are
-//!   already fixed-width, so no OpenType feature is needed (iced 0.14
-//!   cannot set one regardless — same doc). The `-0.025em` letter-spacing
-//!   in that row is **not applied**: `iced_core::widget::text::Text`
-//!   (`iced_core-0.14.0/src/widget/text.rs`) has no letter-spacing builder
-//!   method in 0.14 — a real API gap, not an oversight, left for a future
-//!   iced upgrade the same way the tabular-numerals decision doc leaves
-//!   `tnum` for one.
-//! - **Date**: the style guide's §3 scale table has no row for a
-//!   lock-screen date line — only "Lock clock" is specified there. This
-//!   module picks `typography.size.panel_heading` (22px, the low end of
-//!   its documented 22–30px range) in the **same display (serif) face** as
-//!   the clock, at `on_ink.secondary` (de-emphasized, unlike the clock's
-//!   full-emphasis `on_ink.primary`) — a quiet companion line, not a
-//!   second focal point. Using serif for both stays within the guide's
-//!   "the serif appears at most twice per screen" budget for the at-rest
-//!   lock surface (clock + date = 2 uses) — worth re-checking if Stage 4's
-//!   reveal flow wants a third serif element on the *revealed* state. Sans
-//!   was the other real option here; there is no written rule forcing
-//!   serif on the date line, only the absence of a dedicated "date" row to
-//!   defer to. If this reads wrong once it's on screen, it is a one-line
-//!   change (swap `display_font` for `saola_theme::convert::ui_font_regular`
-//!   on the date `text` only), not a structural one.
+//! Both lines take a type role from the theme, so family, size and weight
+//! follow the selected theme:
+//!
+//! - **Clock**: `TypeRole::Clock` ("Lock and greeter clock") in
+//!   `text.primary`. No OpenType feature is needed for tabular numerals (see
+//!   libmidgard's `docs/decisions/tabular-numerals.md`). The role's tracking
+//!   is **not applied**: iced 0.14 has no letter-spacing.
+//! - **Date**: `TypeRole::Date` ("Lock-screen date line") in
+//!   `text.secondary`, a quiet companion line, not a second focal point.
 //! - **Date format**: reuses the panel's exact `"%a %d %b"` pattern (see
 //!   `saola-panel/src/modules/clock.rs::format_clock`) rather than
 //!   inventing a new one, per this stage's instruction to reuse the
@@ -62,10 +44,11 @@
 use std::time::Duration;
 
 use chrono::{DateTime, Local, Timelike};
-use iced::widget::{column, text};
+use iced::widget::column;
 use iced::{Center, Element};
-use saola_theme::convert::{display_font, ColorExt};
-use saola_theme::Theme;
+use midgard::theme::TypeRole;
+use midgard::widget::text::{role, TextTier};
+use midgard::{Chrome, Theme};
 
 /// The clock module's own message type, nested into `main.rs`'s outer
 /// `Message` enum as `Message::Clock` — the same per-module-enum pattern
@@ -89,14 +72,20 @@ impl Clock {
     pub fn view(&self, theme: &Theme) -> Element<'_, Message> {
         let now = Local::now();
         column![
-            text(format_clock(now))
-                .font(display_font(theme))
-                .size(theme.typography.size.lock_clock)
-                .color(theme.on_ink.primary.into_iced()),
-            text(format_date(now))
-                .font(display_font(theme))
-                .size(theme.typography.size.panel_heading)
-                .color(theme.on_ink.secondary.into_iced()),
+            role(
+                theme,
+                Chrome::Shell,
+                TypeRole::Clock,
+                TextTier::Primary,
+                format_clock(now)
+            ),
+            role(
+                theme,
+                Chrome::Shell,
+                TypeRole::Date,
+                TextTier::Secondary,
+                format_date(now)
+            ),
         ]
         .align_x(Center)
         .into()
