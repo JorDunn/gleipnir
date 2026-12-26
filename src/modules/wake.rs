@@ -17,15 +17,18 @@ use iced::{Element, Event, Length, Rectangle, Size, Transformation, Vector};
 use midgard::theme::BEHAVIOUR;
 use midgard::{motion, Theme};
 
-/// How often the fade is redrawn: the style guide's cadence for every
+/// How often the fade takes a step: the style guide's cadence for every
 /// animated shell surface.
 pub const FRAME: Duration = Duration::from_millis(BEHAVIOUR.frame as u64);
 
 /// The eased progress of a wake that began at `started`: 0 at its start, 1
 /// from its end on, and 1 when there is no wake.
 ///
-/// It is worked out from the clock on every frame, not counted in ticks. So a
-/// missed tick only skips a frame: any later redraw draws the right opacity.
+/// It is worked out from the clock each time `view` is built, not counted in
+/// ticks. So a missed tick only skips a step: whatever builds the view next gets
+/// the right opacity. The view is built after messages, not on every redraw
+/// (`iced_sessionlock` redraws the interface it has), and a fade frame and the
+/// prompt's one-second tick are both messages.
 /// The duration is read from the current theme, so it is 0 (an instant wake)
 /// under reduced motion, also when that is switched on during a fade.
 pub fn progress(theme: &Theme, started: Option<Instant>, now: Instant) -> f32 {

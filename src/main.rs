@@ -668,8 +668,9 @@ impl Lockscreen {
                 Task::none()
             }
 
-            // A frame of the wake fade. Arriving redraws the surface; all
-            // that is left to do is to stop the timer once the fade is over.
+            // A frame of the wake fade. Like any message, it makes the runtime
+            // build `view` again, which is where the fade's progress is read.
+            // All that is left to do is to stop the timer once the fade is over.
             Message::WakeFrame => {
                 if wake::progress(&self.theme, self.wake_started, Instant::now()) >= 1.0 {
                     self.wake_started = None;
@@ -1376,10 +1377,22 @@ mod tests {
         iced::advanced::subscription::into_recipes(app.always_on_subscriptions()).len()
     }
 
-    /// Move the running fade's start into the past, as if `elapsed` had gone by.
-    fn age_wake(app: &mut Lockscreen, elapsed: Duration) {
-        let started = app.wake_started.expect("a running fade");
-        app.wake_started = started.checked_sub(elapsed);
+    // `view` and `WakeFrame` read the real clock, and a test cannot say how
+    // long its own steps take. So a test moves the fade's start to put it where
+    // it wants it, and never counts on a step finishing within the duration.
+
+    /// Keep the running fade at its beginning, however slow the machine is: its
+    /// start is moved far ahead of the clock.
+    fn hold_wake(app: &mut Lockscreen) {
+        assert!(app.wake_started.is_some(), "no running fade");
+        app.wake_started = Instant::now().checked_add(Duration::from_secs(3600));
+    }
+
+    /// Move the running fade's start a whole duration into the past.
+    fn end_wake(app: &mut Lockscreen) {
+        assert!(app.wake_started.is_some(), "no running fade");
+        let duration = Duration::from_millis(app.theme.motion.wake.duration.into());
+        app.wake_started = Instant::now().checked_sub(duration);
     }
 
     fn progress_of(app: &Lockscreen) -> f32 {
@@ -1391,8 +1404,11 @@ mod tests {
         let (mut app, _) = lockscreen();
         let at_rest = subscription_count(&app);
 
+        let before = Instant::now();
         let _ = send(&mut app, reveal::Message::Woke);
-        assert!(progress_of(&app) < 1.0);
+        let started = app.wake_started.expect("a running fade");
+        assert!(before <= started && started <= Instant::now());
+        hold_wake(&mut app);
         // The reveal flow's idle tick, and the fade's frames.
         assert_eq!(subscription_count(&app), at_rest + 2);
 
@@ -1400,8 +1416,7 @@ mod tests {
         assert!(messages(app.update(Message::WakeFrame)).is_empty());
         assert!(app.wake_started.is_some());
 
-        let duration = app.theme.motion.wake.duration;
-        age_wake(&mut app, Duration::from_millis(duration.into()));
+        end_wake(&mut app);
         let _ = app.update(Message::WakeFrame);
         assert_eq!(app.wake_started, None);
         assert_eq!(subscription_count(&app), at_rest + 1);
@@ -1411,7 +1426,7 @@ mod tests {
     fn only_waking_starts_the_fade() {
         let (mut app, _) = lockscreen();
         let _ = send(&mut app, reveal::Message::Woke);
-        age_wake(&mut app, Duration::from_secs(1));
+        end_wake(&mut app);
         let _ = app.update(Message::WakeFrame);
 
         // Further input, and a refused attempt, leave the prompt as it is.
@@ -1432,7 +1447,8 @@ mod tests {
         assert_eq!(subscription_count(&app), at_rest);
 
         let _ = send(&mut app, reveal::Message::Woke);
-        assert!(progress_of(&app) < 1.0);
+        hold_wake(&mut app);
+        assert_eq!(progress_of(&app), 0.0);
     }
 
     fn reduced_motion() -> Arc<Theme> {
@@ -1460,6 +1476,7 @@ mod tests {
     fn a_theme_change_neither_restarts_nor_hangs_the_fade() {
         let (mut app, _) = lockscreen();
         let _ = send(&mut app, reveal::Message::Woke);
+        hold_wake(&mut app);
         let started = app.wake_started;
         send_theme_events(&mut app);
         assert_eq!(app.wake_started, started);
@@ -1477,12 +1494,13 @@ mod tests {
         assert_eq!(progress_of(&app), 1.0);
     }
 
-    /// No frame ever arrives: any other redraw still draws the whole prompt.
+    /// No frame ever arrives: whatever next rebuilds the view gets the whole
+    /// prompt.
     #[test]
     fn a_fade_that_gets_no_frame_still_ends() {
         let (mut app, _) = lockscreen();
         let _ = send(&mut app, reveal::Message::Woke);
-        age_wake(&mut app, Duration::from_secs(1));
+        end_wake(&mut app);
         assert_eq!(progress_of(&app), 1.0);
     }
 
@@ -1602,9 +1620,9 @@ mod tests {
             let mut screen = Screen::new();
 
             let _ = send(&mut app, reveal::Message::Woke);
+            hold_wake(&mut app);
             screen.focus(&app);
             screen.draw(&app);
-            assert!(progress_of(&app) < 1.0);
             screen.type_char(&mut app, "a");
             screen.type_char(&mut app, "c");
             // Cursor between the two: kept only if the field's state is.
@@ -1613,12 +1631,11 @@ mod tests {
                 keyboard::Key::Named(keyboard::key::Named::ArrowLeft),
                 None,
             );
-            age_wake(&mut app, Duration::from_millis(100));
             screen.draw(&app);
             screen.type_char(&mut app, "b");
 
             // The fade ends between two key presses.
-            age_wake(&mut app, Duration::from_secs(1));
+            end_wake(&mut app);
             let _ = app.update(Message::WakeFrame);
             assert_eq!(app.wake_started, None);
             screen.draw(&app);
@@ -1637,9 +1654,10 @@ mod tests {
     fn the_fade_does_not_delay_submitting_or_unlocking() {
         let (mut app, recorder) = lockscreen();
         let _ = send(&mut app, reveal::Message::Woke);
+        hold_wake(&mut app);
         type_password(&mut app, "hunter2");
         let attempt = send(&mut app, reveal::Message::Submitted);
-        assert!(progress_of(&app) < 1.0);
+        assert_eq!(progress_of(&app), 0.0);
         assert_eq!(recorder.passwords(), ["hunter2"]);
         let [answer] = &messages(attempt)[..] else {
             panic!("expected one answer");
