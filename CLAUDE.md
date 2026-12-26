@@ -42,7 +42,7 @@ layout:
 ```
 src/
 ├── main.rs                 # SessionLock app: state machine, update/view wiring
-├── config.rs                # lockscreen.toml: wallpaper, lat/lon, avatar override
+├── config.rs                # the [lockscreen] table of config.toml: wallpaper, lat/lon, avatar
 ├── auth.rs                  # Authenticator trait + PAM impl (a future greeter reuses this)
 └── modules/
     ├── mod.rs
@@ -102,6 +102,33 @@ fallback). Centred stack: clock (`TypeRole::Clock`), date and temperature
 override, else `~/.face`, else an initials disc), user's display name (GECOS), password
 field (`text_input::prompt`). Failed attempt: error copy in `status.danger`, field ringed
 and cleared, machine back to `Revealed`.
+
+## Settings (binding)
+
+The settings are the `[lockscreen]` table of `~/.config/midgard/config.toml`, the file all
+Midgard apps share, read with `midgard-config` (same tag as `libmidgard`; bump them
+together). The folder is `midgard-config`'s choice (`MIDGARD_CONFIG_DIR` included).
+
+```toml
+[lockscreen]
+wallpaper = "~/Pictures/wallpaper.png"  # default: plain background
+avatar = "~/Pictures/me.png"            # default: ~/.face, else initials
+latitude = 51.5074                      # default: no temperature line
+longitude = -0.1278
+```
+
+- They are read once, at start, **before the session is locked**. Nothing about the file
+  may block, panic or end the app: `config::LockscreenConfig::load` reads on a thread
+  with a time limit, and diagnostics go through `config::warn`, not `eprintln!` (which
+  panics when stderr is a closed pipe).
+- A missing file or table is silent. A file that does not parse, or a bad value, gives the
+  defaults for the whole table and one line on stderr with the file and line.
+- Never write to `config.toml`: other apps share it. For a live test, set
+  `MIDGARD_CONFIG_DIR` to a scratch folder.
+- A leftover `lockscreen.toml` (or `.kdl`) in the old folder is not read. The user moves
+  it by hand: add `[lockscreen]` to `config.toml`, copy the old lines below it, delete the
+  old file.
+- The wallpaper cache is in `$XDG_CACHE_HOME/midgard`, else `~/.cache/midgard`.
 
 ## Design language (binding — libmidgard is the authority)
 
@@ -254,9 +281,9 @@ kill %1   # or: pkill -f 'niri -c /tmp/nested-niri.kdl'
     store dependency). Actively maintained (3.x, 2026).
   Response parsing uses `serde_json::Value` with manual `.get(...)` field lookups
   (see `modules/temperature.rs`'s `parse_temperature`) rather than a
-  `#[derive(serde::Deserialize)]` struct — the same "walk the parsed document by
-  hand" choice `config.rs` makes for TOML, and it avoids a second direct dependency
-  (`serde` itself, for the derive macro) for a two-field response shape.
+  `#[derive(serde::Deserialize)]` struct, which is not worth it for a two-field response
+  shape. (`serde` is a direct dependency for `config.rs` only: `midgard-config` fills in
+  a type that implements `Deserialize`.)
   `cargo tree -e normal` (the activated dependency graph, verified 2026-08-02): 15
   real new crates beyond what was already in the tree (`ureq`, `ureq-proto`,
   `rustls`, `rustls-webpki`, `rustls-pki-types`, `ring`, `webpki-roots`, `http`,

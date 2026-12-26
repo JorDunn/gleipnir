@@ -21,6 +21,15 @@ dev-unlock = []
 # `live` adds `midgard::live`, which loads the theme the user selected in
 # `~/.config/midgard/theme.toml`. It needs iced's `tokio` executor (below).
 libmidgard = { git = "https://github.com/JorDunn/libmidgard", tag = "libmidgard-v2.4.1", version = "2.4.1", features = ["live"] }
+# The settings file all Midgard apps share, `~/.config/midgard/config.toml`
+# (`src/config.rs` reads its `[lockscreen]` table). Same repository and tag as
+# `libmidgard` above: bump them together. No features: `watch` and `state` are
+# for apps that follow the file or keep a history, and a locker does neither.
+midgard-config = { git = "https://github.com/JorDunn/libmidgard", tag = "libmidgard-v2.4.1", version = "2.4.1" }
+# `midgard-config` fills in a type that implements `serde::Deserialize`, so the
+# derive macro has to be named by a direct dependency. serde is already in the
+# build.
+serde = { version = "1", features = ["derive"] }
 # Same feature set as the panel's `iced` line, for the same reasons (see
 # saola-panel/Cargo.toml's comment on this line): `tokio` gives the app a
 # runtime the PAM conversation's `spawn_blocking` and (Stage 5) the
@@ -83,22 +92,6 @@ tokio = { version = "1", default-features = false, features = ["rt", "sync"] }
 # `std` alone, and `$USER` is an environment variable a locker should not
 # trust as its only source of identity.
 libc = "0.2"
-# `lockscreen.toml` (config.rs). Survey, 2026-09-07 — the KDL → TOML config
-# migration decided with Jordan, matching the family standard saola-greeter
-# and saola-capture already set: TOML parsed by hand over the crate's own
-# loose document type (`toml::Table`, `.get(name)`, `.as_str()`, …), deriving
-# `serde::Deserialize` on nothing of ours, so one bad knob degrades alone
-# with its own named warning instead of failing the whole document the way a
-# one-shot derive error would (this replaces the identical reasoning the old
-# `kdl = "6.7.1"` line above gave for hand-walking KDL). **Pinned at the
-# `0.9` line, not the newer `1.x`**, for the same reason as the greeter's
-# Cargo.toml: `midgard-theme` (via the `libmidgard` dependency above) already
-# depends on `toml = "0.9"` and is compiled into this binary regardless, so
-# matching the line lets Cargo unify onto that one already-resolved crate
-# instead of building a second major version beside it — `cargo tree -i toml`
-# confirms a single `toml v0.9.12` node both before and after this line was
-# added, so it costs zero new crates.
-toml = "0.9"
 # Decodes the wallpaper (`src/wallpaper.rs`) to RGBA8 at boot, ourselves,
 # instead of handing `iced::widget::image::Handle::from_path` a raw path.
 # Already in the dependency tree transitively (iced's own `image` feature
@@ -153,11 +146,9 @@ ureq = "3"
 # Parses the Open-Meteo response (`src/modules/temperature.rs`). Used
 # directly as `serde_json::Value` plus manual `.get("current").get(
 # "temperature_2m")` field lookups, matching this repo's established
-# "walk the parsed document by hand" convention (see the `toml` line above,
-# and `config.rs`'s own comment on why it does the same for TOML) rather than
-# a `#[derive(serde::Deserialize)]` struct, which would need `serde` itself
-# as a second direct dependency for one two-field response shape. Already
-# resolved transitively at this exact version (`ureq`'s own optional `json`
+# "walk the parsed document by hand" convention rather than a
+# `#[derive(serde::Deserialize)]` struct for one two-field response shape.
+# Already resolved transitively at this exact version (`ureq`'s own optional `json`
 # feature depends on it too, though this crate does not enable that
 # feature — see above), so taking it on directly adds only one further new
 # crate to the compiled graph: `zmij` (`serde_json`'s own small integer-

@@ -1368,10 +1368,11 @@ dependencies = [
  "image",
  "libc",
  "libmidgard",
+ "midgard-config",
  "pam-client2",
+ "serde",
  "serde_json",
  "tokio",
- "toml",
  "ureq",
  "zeroize",
 ]
@@ -2325,6 +2326,17 @@ dependencies = [
  "log",
  "objc",
  "paste",
+]
+
+[[package]]
+name = "midgard-config"
+version = "2.4.1"
+source = "git+https://github.com/JorDunn/libmidgard?tag=libmidgard-v2.4.1#f0977a2f650cd84ddb0ac6b33293ecc940b753cc"
+dependencies = [
+ "midgard-theme",
+ "serde",
+ "thiserror 2.0.19",
+ "toml",
 ]
 
 [[package]]

@@ -80,7 +80,7 @@
 //!
 //! Every failure mode here — unreadable file, undecodable bytes, a decoded
 //! image with a zero width or height — returns `None` and logs one
-//! `eprintln!` explaining why, exactly like Stage 3's original
+//! line (`config::warn`) explaining why, exactly like Stage 3's original
 //! `load_wallpaper`. `None` reaching `main.rs`'s `Lockscreen::wallpaper`
 //! field means "draw ink instead," the same fallback for every failure
 //! mode; `view()` does not need to (and must not) distinguish them. A
@@ -136,8 +136,8 @@
 // share of "how long until the image appears". Both halves of that work
 // produce the exact same bytes every time, so [`load`] now caches its
 // *output*: after the first successful decode, the finished RGBA pixels are
-// written to `$XDG_CACHE_HOME/saola/lockscreen-wallpaper.rgba` (or
-// `~/.cache/saola/`), and every later lock reads them straight into
+// written to `$XDG_CACHE_HOME/midgard/lockscreen-wallpaper.rgba` (or
+// `~/.cache/midgard/`), and every later lock reads them straight into
 // `Handle::from_rgba` — a plain file read, no image codec involved at all.
 //
 // Two design points worth knowing before touching this:
@@ -204,10 +204,10 @@ pub fn load(path: &Path) -> Option<Handle> {
     let metadata = match std::fs::metadata(path) {
         Ok(metadata) => metadata,
         Err(err) => {
-            eprintln!(
-                "gleipnir: wallpaper {} is not readable ({err}) — falling back to the plain background",
+            crate::config::warn(format_args!(
+                "wallpaper {} is not readable ({err}) — falling back to the plain background",
                 path.display()
-            );
+            ));
             return None;
         }
     };
@@ -231,29 +231,29 @@ pub fn load(path: &Path) -> Option<Handle> {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
         Err(err) => {
-            eprintln!(
-                "gleipnir: wallpaper {} is not readable ({err}) — falling back to the plain background",
+            crate::config::warn(format_args!(
+                "wallpaper {} is not readable ({err}) — falling back to the plain background",
                 path.display()
-            );
+            ));
             return None;
         }
     };
 
     let Some(image) = image::load_from_memory(&bytes).ok() else {
-        eprintln!(
-            "gleipnir: wallpaper {} could not be decoded as an image — falling back to the plain background",
+        crate::config::warn(format_args!(
+            "wallpaper {} could not be decoded as an image — falling back to the plain background",
             path.display()
-        );
+        ));
         return None;
     };
 
     let rgba = scale_to_cap(image, MAX_DIMENSION).into_rgba8();
     let (width, height) = rgba.dimensions();
     if width == 0 || height == 0 {
-        eprintln!(
-            "gleipnir: wallpaper {} decoded to an empty image — falling back to the plain background",
+        crate::config::warn(format_args!(
+            "wallpaper {} decoded to an empty image — falling back to the plain background",
             path.display()
-        );
+        ));
         return None;
     }
     let pixels = rgba.into_raw();
@@ -284,27 +284,28 @@ fn cache_key(path: &Path, metadata: &std::fs::Metadata) -> Option<u64> {
 }
 
 /// Where the decoded-pixel cache lives: the resolved cache **directory**
-/// joined with a fixed file name. `$XDG_CACHE_HOME/saola`, else
-/// `~/.cache/saola` — the cache-dir mirror of `config::resolve_path`'s
-/// config chain (no `$SAOLA_CONFIG_DIR` rung: that var names where to
+/// joined with a fixed file name. `$XDG_CACHE_HOME/midgard`, else
+/// `~/.cache/midgard` (no `$MIDGARD_CONFIG_DIR` rung: that var names where to
 /// *read* configuration, and pointing machine-generated cache bytes at it
-/// would be a category mistake).
+/// would be a category mistake). A cache left in the old `saola` folder is
+/// neither read nor removed.
 fn cache_file() -> Option<PathBuf> {
     cache_dir_from(std::env::var_os("XDG_CACHE_HOME"), std::env::var_os("HOME"))
         .map(|dir| dir.join("lockscreen-wallpaper.rgba"))
 }
 
 /// The testable core of [`cache_file`], same shape (and same
-/// empty-means-unset rule) as `config::config_dir_from` — see that
-/// function's doc comment for why the env vars are plain arguments.
+/// empty-means-unset rule) as `config::old_config_dir`. The env vars are plain
+/// arguments so that precedence is testable without changing the process's
+/// environment.
 fn cache_dir_from(xdg: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
     if let Some(xdg) = xdg {
         if !xdg.is_empty() {
-            return Some(PathBuf::from(xdg).join("saola"));
+            return Some(PathBuf::from(xdg).join("midgard"));
         }
     }
     home.filter(|home| !home.is_empty())
-        .map(|home| PathBuf::from(home).join(".cache/saola"))
+        .map(|home| PathBuf::from(home).join(".cache/midgard"))
 }
 
 /// Serializes decoded pixels into the cache-file byte layout (see
@@ -366,10 +367,10 @@ fn write_cache(path: &Path, bytes: &[u8]) {
         std::fs::rename(&tmp, path)
     })();
     if let Err(err) = result {
-        eprintln!(
-            "gleipnir: could not write the wallpaper cache {} ({err}) — the next lock will decode from scratch again",
+        crate::config::warn(format_args!(
+            "could not write the wallpaper cache {} ({err}) — the next lock will decode from scratch again",
             path.display()
-        );
+        ));
     }
 }
 
@@ -584,18 +585,18 @@ mod tests {
         assert_eq!((scaled.width(), scaled.height()), (30, 20));
     }
 
-    /// `$XDG_CACHE_HOME/saola` wins over `~/.cache/saola`, and an empty
+    /// `$XDG_CACHE_HOME/midgard` wins over `~/.cache/midgard`, and an empty
     /// env var falls through — the same empty-means-unset rule as
-    /// `config::config_dir_from`, tested the same injected-argument way.
+    /// `config::old_config_dir`, tested the same injected-argument way.
     #[test]
     fn cache_dir_prefers_xdg_and_treats_empty_as_unset() {
         assert_eq!(
             cache_dir_from(Some("/xdg".into()), Some("/home/jordan".into())),
-            Some(PathBuf::from("/xdg/saola"))
+            Some(PathBuf::from("/xdg/midgard"))
         );
         assert_eq!(
             cache_dir_from(Some("".into()), Some("/home/jordan".into())),
-            Some(PathBuf::from("/home/jordan/.cache/saola"))
+            Some(PathBuf::from("/home/jordan/.cache/midgard"))
         );
         assert_eq!(cache_dir_from(None, None), None);
     }

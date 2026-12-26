@@ -380,7 +380,7 @@ mod tests {
         );
     }
 
-    /// Neither knob set — the ordinary "no `lockscreen.toml` weather config"
+    /// Neither knob set — the ordinary "no weather settings"
     /// case.
     #[test]
     fn neither_coordinate_is_unconfigured() {

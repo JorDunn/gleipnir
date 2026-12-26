@@ -392,7 +392,7 @@ pub fn resolve_avatar(configured: Option<&Path>, account: &Account) -> Avatar {
 
 /// [`resolve_avatar`] with `$HOME` injected instead of read, so the §7
 /// precedence stays unit-testable without touching the environment — the
-/// same discipline `config.rs`'s `config_dir_from` uses.
+/// same discipline `config.rs`'s `old_config_dir` uses.
 fn resolve_avatar_from(
     configured: Option<&Path>,
     display_name: &str,
@@ -416,10 +416,10 @@ fn resolve_avatar_from(
     // `~/.face` is the normal case for most systems and says nothing. The
     // theme applies exactly that rule when it sets the flag.
     if let Some(path) = resolution.configured_failed {
-        eprintln!(
-            "gleipnir: avatar {} could not be loaded — falling back",
+        crate::config::warn(format_args!(
+            "avatar {} could not be loaded — falling back",
             path.display()
-        );
+        ));
     }
 
     resolution.avatar
