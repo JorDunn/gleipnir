@@ -348,7 +348,7 @@ use iced::widget::{column, container, image, stack, Space};
 use iced::{Center, ContentFit, Element, Fill, Task};
 use iced_sessionlock::application;
 use iced_sessionlock::to_session_message;
-use midgard::live::WatchOptions;
+use midgard::live::{AppearanceEvent, WatchOptions};
 use midgard::{style, to_iced_theme, Chrome, Theme};
 
 use modules::reveal::{Effect, Reveal};
@@ -396,9 +396,19 @@ fn main() -> iced_sessionlock::Result {
 /// The lockscreen's whole state. Stage 3 adds the wallpaper handle and the
 /// (stateless) clock module; the reveal-flow state Stage 4 needs is still
 /// absent. `theme` is kept on `Lockscreen` rather than read fresh in `view`:
-/// it is loaded once, at boot (see [`load_theme`]).
+/// it is loaded at boot (see [`load_theme`]) and after that replaced only by
+/// [`follow_theme`].
 struct Lockscreen {
     theme: Arc<Theme>,
+    /// Whether to watch for theme changes ([`midgard::live::subscription`]).
+    ///
+    /// `false` until [`Message::Started`]. `iced_sessionlock` starts the
+    /// subscriptions it gets from the first `subscription()` call *before* it
+    /// asks the compositor to lock, and the watcher reads the theme files on
+    /// the calling thread when it starts. A `Task` from `boot` has no such
+    /// problem: its message is handled in the event loop, which starts after
+    /// the lock request. So the watcher can neither delay nor prevent the lock.
+    follows_theme: bool,
     /// The §7 wallpaper ground. Starts `None` at `Self::boot` (Stage 7,
     /// H-1: the decode must not run before the compositor is asked to
     /// lock) and is filled in later by `Message::WallpaperLoaded`, once
@@ -449,8 +459,9 @@ impl Lockscreen {
     /// three touch the filesystem or libc, and none of them may run on the
     /// UI thread once the surface is up.
     ///
-    /// The theme and mode come from `~/.config/midgard/theme.toml`, read once
-    /// here (see [`load_theme`]).
+    /// The theme and mode come from `~/.config/midgard/theme.toml`, read here
+    /// for the first frame (see [`load_theme`]) and followed from
+    /// [`Message::Started`] on.
     ///
     /// Returns `(Self, Task<Message>)`, not a bare `Self` — see this file's
     /// Stage 5 doc section for why: `modules::temperature`'s boot-time fetch
@@ -489,13 +500,18 @@ impl Lockscreen {
 
         let lockscreen = Self {
             theme: load_theme(None),
+            follows_theme: false,
             wallpaper: None,
             wallpaper_warmup: 0,
             clock: modules::clock::Clock,
             reveal: Reveal::new(account, avatar, authenticator, Instant::now()),
             temperature,
         };
-        (lockscreen, Task::batch([initial_fetch, wallpaper_task]))
+        let started = Task::done(Message::Started);
+        (
+            lockscreen,
+            Task::batch([initial_fetch, wallpaper_task, started]),
+        )
     }
 
     /// Bridges our `midgard::Theme` into the `iced::Theme` the renderer
@@ -626,6 +642,23 @@ impl Lockscreen {
                 self.wallpaper_warmup = self.wallpaper_warmup.saturating_sub(1);
                 Task::none()
             }
+
+            // The event loop runs, so the lock request has been made: from
+            // here on `always_on_subscriptions` includes the theme watcher.
+            Message::Started => {
+                self.follows_theme = true;
+                Task::none()
+            }
+
+            // A theme event gets the stored theme and nothing else. It cannot
+            // reach the reveal state, the typed password or a running PAM
+            // attempt, because `follow_theme` is never handed them, and it
+            // has no way to ask for an unlock, because it returns nothing.
+            // Keep it that way: do not make it a method on `self`.
+            Message::Appearance(event) => {
+                follow_theme(&mut self.theme, event);
+                Task::none()
+            }
         }
     }
 
@@ -746,7 +779,7 @@ impl Lockscreen {
     /// one-line difference (the Escape listener) rather than two copies of a
     /// growing batch that could drift apart.
     ///
-    /// Three things:
+    /// Six things:
     ///
     /// 1. The clock's minute-aligned tick — a lock surface always shows the
     ///    time.
@@ -769,6 +802,8 @@ impl Lockscreen {
     ///    delivers a handle (see the `WALLPAPER_WARMUP_FRAMES` doc
     ///    comment), so, like the reveal and temperature timers, it costs an
     ///    at-rest surface nothing in the steady state.
+    /// 6. The theme watcher, from [`Message::Started`] on. It sleeps until a
+    ///    theme file or the desktop's setting changes.
     fn always_on_subscriptions(&self) -> iced::Subscription<Message> {
         let input = iced::event::listen_with(|event, _status, _window| {
             modules::reveal::event_to_message(&event)
@@ -778,12 +813,21 @@ impl Lockscreen {
         } else {
             iced::Subscription::none()
         };
+        // The default options: with mode `auto` the desktop portal decides
+        // between light and dark. The wait for it is on the watcher's own
+        // thread.
+        let appearance = if self.follows_theme {
+            midgard::live::subscription().map(Message::Appearance)
+        } else {
+            iced::Subscription::none()
+        };
         iced::Subscription::batch([
             self.clock.subscription().map(Message::Clock),
             self.reveal.subscription().map(Message::Reveal),
             self.temperature.subscription().map(Message::Temperature),
             input.map(Message::Reveal),
             warmup,
+            appearance,
         ])
     }
 }
@@ -797,12 +841,40 @@ impl Lockscreen {
 /// `portal: false` because `boot` runs *before* the session is locked (see
 /// the H-1 note in this file's module doc comment), and asking the desktop
 /// portal for the color scheme can wait up to 250 ms. So with mode `auto`,
-/// the theme's own default mode is used.
+/// the theme's own default mode is used until the first event of the theme
+/// watcher, about a second later at most.
 fn load_theme(config_dir: Option<PathBuf>) -> Arc<Theme> {
     midgard::live::initial_with(&WatchOptions {
         config_dir,
         portal: false,
     })
+}
+
+/// Apply one event from `midgard::live` to the stored theme.
+///
+/// `Changed` replaces it. The first event usually repeats the theme the app
+/// already has, which is harmless. There is one theme for all outputs, and
+/// every `view` reads it afresh, so the swap is the whole restyle.
+///
+/// `Rejected` (a broken or unknown selection) keeps the theme and writes the
+/// error to stderr.
+///
+/// This is a free function over `&mut Arc<Theme>`, with no return value, on
+/// purpose: see the `Message::Appearance` arm in [`Lockscreen::update`].
+fn follow_theme(current: &mut Arc<Theme>, event: AppearanceEvent) {
+    match event {
+        AppearanceEvent::Changed(theme) => *current = theme,
+        AppearanceEvent::Rejected { error, .. } => {
+            // Not `eprintln!`, which panics when stderr is a closed pipe. A
+            // panic here would take the password prompt away while the
+            // session stays locked.
+            use std::io::Write as _;
+            let _ = writeln!(
+                std::io::stderr(),
+                "gleipnir: the selected theme cannot be used ({error}) — keeping the current theme"
+            );
+        }
+    }
 }
 
 /// Turns a `modules::temperature::Effect` into the `iced::Task` `update`
@@ -831,7 +903,9 @@ fn temperature_task(effect: modules::temperature::Effect) -> Task<Message> {
 /// this file's Stage 4 doc section). `Message::Clock` still cannot produce
 /// one, and `Message::Reveal` can only do so by way of
 /// `modules::reveal`'s single `PAM ok` arm. `Message::WallpaperLoaded`
-/// (Stage 7) cannot either — it only ever carries image data.
+/// (Stage 7) cannot either — it only ever carries image data. Nor can
+/// `Message::Appearance`: its arm changes the stored theme and returns
+/// `Task::none()`.
 ///
 /// `Debug` is **hand-written** below rather than derived, for two stacked
 /// reasons: iced's own tracing formats messages (a derive all the way down
@@ -866,6 +940,12 @@ enum Message {
     /// nothing, exactly like the clock's `Tick` — arriving is its whole
     /// job.
     WallpaperWarmed,
+    /// Sent once, by `boot`. Its arrival means that the lock request has been
+    /// made: see [`Lockscreen::follows_theme`].
+    Started,
+    /// The selected theme, its mode or the reduced-motion setting changed, or
+    /// the new selection was refused. See [`follow_theme`].
+    Appearance(AppearanceEvent),
 }
 
 /// Hand-written — see this enum's doc comment for why a blanket derive no
@@ -887,6 +967,14 @@ impl std::fmt::Debug for Message {
                 if handle.is_some() { "Some(..)" } else { "None" }
             ),
             Message::WallpaperWarmed => f.write_str("WallpaperWarmed"),
+            Message::Started => f.write_str("Started"),
+            // The name only: a whole `Theme` is hundreds of values.
+            Message::Appearance(AppearanceEvent::Changed(theme)) => {
+                write!(f, "Appearance(Changed({} {:?}))", theme.id, theme.mode)
+            }
+            Message::Appearance(AppearanceEvent::Rejected { error, .. }) => {
+                write!(f, "Appearance(Rejected({error}))")
+            }
             Message::UnLock => f.write_str("UnLock"),
         }
     }
@@ -895,7 +983,10 @@ impl std::fmt::Debug for Message {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use midgard::theme::Mode;
+    use iced::futures::{executor::block_on, StreamExt};
+    use midgard::theme::{Mode, ResolveOptions, ThemeError, ThemeFile, INDEX_TOML};
+    use modules::reveal;
+    use std::sync::Mutex;
 
     /// A scratch Midgard config directory, removed on drop. Tests never read
     /// or write the real `~/.config/midgard`.
@@ -958,5 +1049,208 @@ mod tests {
         // file of its own the loader reads the system-wide selection, which
         // differs between machines.
         assert!(!dir.load().id.is_empty());
+    }
+
+    // ---- Following the theme while locked --------------------------------
+    //
+    // These drive `Lockscreen::update`, the function iced calls, and look only
+    // at what comes out of it: the tasks, and the passwords that reach the
+    // authenticator.
+
+    /// Accepts every password and records it, so a test can see what the
+    /// prompt still held when it was submitted.
+    #[derive(Default)]
+    struct Recorder(Mutex<Vec<String>>);
+
+    impl Recorder {
+        fn passwords(&self) -> Vec<String> {
+            self.0.lock().expect("the recorder lock").clone()
+        }
+    }
+
+    impl auth::Authenticator for Recorder {
+        fn authenticate(&self, password: auth::Password) -> auth::AuthFuture {
+            self.0
+                .lock()
+                .expect("the recorder lock")
+                .push(password.displayable().to_string());
+            Box::pin(async { auth::Outcome::Authenticated })
+        }
+    }
+
+    /// A lock surface at rest, as `boot` builds it, without reading any
+    /// configuration.
+    fn lockscreen() -> (Lockscreen, Arc<Recorder>) {
+        let recorder = Arc::new(Recorder::default());
+        let account = auth::Account {
+            username: "test".into(),
+            display_name: "Test User".into(),
+        };
+        let avatar = reveal::Avatar::Initials("TU".into());
+        let app = Lockscreen {
+            theme: Arc::new(Theme::index(Mode::Light)),
+            follows_theme: false,
+            wallpaper: None,
+            wallpaper_warmup: 0,
+            clock: modules::clock::Clock,
+            reveal: Reveal::new(account, avatar, recorder.clone(), Instant::now()),
+            temperature: Temperature::new(None),
+        };
+        (app, recorder)
+    }
+
+    /// Run a task to its end and return the messages it sends to the app.
+    fn messages(task: Task<Message>) -> Vec<Message> {
+        let Some(actions) = iced_runtime::task::into_stream(task) else {
+            return Vec::new();
+        };
+        block_on(actions.collect::<Vec<_>>())
+            .into_iter()
+            .filter_map(|action| match action {
+                iced_runtime::Action::Output(message) => Some(message),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn send(app: &mut Lockscreen, message: reveal::Message) -> Task<Message> {
+        app.update(Message::Reveal(message))
+    }
+
+    fn type_password(app: &mut Lockscreen, value: &str) {
+        let _ = send(
+            app,
+            reveal::Message::Changed(auth::Password::new(value.into())),
+        );
+    }
+
+    /// Every kind of theme event: the four combinations, reduced motion, a
+    /// repeat of the theme already in use, and a refusal.
+    fn theme_events() -> Vec<AppearanceEvent> {
+        let index = ThemeFile::from_toml_str(INDEX_TOML).expect("the built-in theme");
+        let reduced = ResolveOptions {
+            mode: Mode::Dark,
+            reduce_motion: true,
+        };
+        let reduced = Theme::resolve(&index, reduced).expect("the built-in theme");
+        let mut events: Vec<_> = [
+            Theme::index(Mode::Light),
+            Theme::index(Mode::Dark),
+            Theme::classic(Mode::Light),
+            Theme::classic(Mode::Dark),
+            Theme::classic(Mode::Dark),
+            reduced,
+        ]
+        .into_iter()
+        .map(|theme| AppearanceEvent::Changed(Arc::new(theme)))
+        .collect();
+        events.push(refusal());
+        events
+    }
+
+    fn refusal() -> AppearanceEvent {
+        AppearanceEvent::Rejected {
+            error: Arc::new(ThemeError::ThemeNotFound { id: "nope".into() }),
+            // Not the theme the app has, so a test sees it if it is taken.
+            kept: Arc::new(Theme::classic(Mode::Light)),
+        }
+    }
+
+    /// Send every theme event, and check that none asks the runtime for
+    /// anything at all: no message (so no unlock), no focus change.
+    fn send_theme_events(app: &mut Lockscreen) {
+        for event in theme_events() {
+            let task = app.update(Message::Appearance(event));
+            assert!(iced_runtime::task::into_stream(task).is_none());
+        }
+    }
+
+    #[test]
+    fn a_changed_theme_replaces_the_current_one() {
+        let (mut app, _) = lockscreen();
+        for event in theme_events() {
+            let AppearanceEvent::Changed(theme) = &event else {
+                continue;
+            };
+            let theme = theme.clone();
+            let _ = app.update(Message::Appearance(event));
+            assert!(Arc::ptr_eq(&app.theme, &theme));
+            assert_eq!(
+                app.theme().palette(),
+                to_iced_theme(&theme, Chrome::Shell).palette()
+            );
+        }
+    }
+
+    #[test]
+    fn a_rejected_theme_keeps_the_current_one() {
+        let (mut app, _) = lockscreen();
+        let current = Arc::new(Theme::classic(Mode::Dark));
+        let _ = app.update(Message::Appearance(AppearanceEvent::Changed(
+            current.clone(),
+        )));
+        let _ = app.update(Message::Appearance(refusal()));
+        assert!(Arc::ptr_eq(&app.theme, &current));
+    }
+
+    #[test]
+    fn a_theme_event_at_rest_leaves_the_surface_at_rest() {
+        let (mut app, recorder) = lockscreen();
+        send_theme_events(&mut app);
+        assert!(!app.reveal.is_awake());
+
+        // Still `Idle`, where input other than a wake does nothing.
+        type_password(&mut app, "hunter2");
+        let _ = send(&mut app, reveal::Message::Submitted);
+        assert!(!app.reveal.is_awake());
+        assert!(recorder.passwords().is_empty());
+    }
+
+    #[test]
+    fn a_theme_event_keeps_the_prompt_and_the_typed_password() {
+        let (mut app, recorder) = lockscreen();
+        let _ = send(&mut app, reveal::Message::Woke);
+        type_password(&mut app, "hunter2");
+
+        send_theme_events(&mut app);
+        assert!(app.reveal.is_awake());
+        assert!(recorder.passwords().is_empty());
+
+        let _ = send(&mut app, reveal::Message::Submitted);
+        assert_eq!(recorder.passwords(), ["hunter2"]);
+    }
+
+    #[test]
+    fn a_theme_event_does_not_disturb_a_running_attempt() {
+        let (mut app, recorder) = lockscreen();
+        let _ = send(&mut app, reveal::Message::Woke);
+        type_password(&mut app, "hunter2");
+        let attempt = send(&mut app, reveal::Message::Submitted);
+
+        send_theme_events(&mut app);
+        assert!(app.reveal.is_awake());
+        // Still `Authenticating`: a second attempt is refused.
+        type_password(&mut app, "again");
+        let _ = send(&mut app, reveal::Message::Submitted);
+        assert_eq!(recorder.passwords(), ["hunter2"]);
+
+        // The attempt was not abandoned: its answer, and only that, unlocks.
+        let answers = messages(attempt);
+        let [answer @ Message::Reveal(reveal::Message::Finished { .. })] = &answers[..] else {
+            panic!("expected one answer, got {answers:?}");
+        };
+        let unlock = messages(app.update(answer.clone()));
+        assert!(matches!(unlock[..], [Message::UnLock]), "{unlock:?}");
+    }
+
+    #[test]
+    fn the_theme_is_followed_only_once_the_app_has_started() {
+        let (mut app, _) = lockscreen();
+        let subscriptions = |app: &Lockscreen| {
+            iced::advanced::subscription::into_recipes(app.always_on_subscriptions()).len()
+        };
+        let before = subscriptions(&app);
+        assert!(messages(app.update(Message::Started)).is_empty());
+        assert_eq!(subscriptions(&app), before + 1);
     }
 }

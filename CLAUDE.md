@@ -112,9 +112,13 @@ and cleared, machine back to `Revealed`.
   `midgard::Theme` (`midgard::theme`) and every widget style from `midgard::style`
   helpers. The scrims are drawn as the theme gives them. If a needed style doesn't exist,
   add it to libmidgard (its own `CLAUDE.md` governs that repo) — don't restyle locally.
-- The theme is loaded once, at boot, without the desktop portal
+- The first theme is loaded at boot, without the desktop portal
   (`live::initial_with`, `portal: false`): `boot` runs before the session is locked, so
   it must not wait for anything, and no theme problem may stop the app from locking.
+- After that `live::subscription()` is followed, from `Message::Started` on (after the
+  lock request, because `iced_sessionlock` starts the first subscriptions before it). A
+  theme event may only replace `Lockscreen::theme`: `follow_theme` gets that field and
+  nothing else, and it never goes through `Reveal::update`.
 - For a live test, set `MIDGARD_CONFIG_DIR` to a scratch folder with its own
   `theme.toml`; never write to `~/.config/midgard`.
 - Jordan is newer to Rust: comment the non-obvious (async ownership, PAM conversation
