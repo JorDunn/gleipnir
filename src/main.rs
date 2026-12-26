@@ -353,6 +353,7 @@ use midgard::{style, to_iced_theme, Chrome, Theme};
 
 use modules::reveal::{Effect, Reveal};
 use modules::temperature::{Coordinates, Temperature};
+use modules::wake;
 
 // M-1 (docs/REVIEW-v0.1.md, must-fix): nothing in the type system stopped
 // `cargo build --release --features dev-unlock`, which would ship a
@@ -433,6 +434,10 @@ struct Lockscreen {
     /// state, and it is the only thing in this crate that can authorize an
     /// unlock. See this file's Stage 4 doc section.
     reveal: Reveal,
+    /// When the running wake fade began (`modules::wake`); `None` at rest and
+    /// once the fade is over, which disarms its frame timer. Drawing only: the
+    /// state machine never sees it, and input does not wait for it.
+    wake_started: Option<Instant>,
     /// The §7 temperature line (Stage 5, `modules::temperature`). Carries
     /// its configured coordinates (or none) and the last successfully
     /// fetched reading, if any — see that module's doc comment.
@@ -517,6 +522,7 @@ impl Lockscreen {
             wallpaper_warmup: 0,
             clock: modules::clock::Clock,
             reveal: Reveal::new(account, avatar, authenticator, Instant::now()),
+            wake_started: None,
             temperature,
         };
         let started = Task::done(Message::Started);
@@ -572,7 +578,7 @@ impl Lockscreen {
             // `Instant::now()` is read here, not inside the state machine,
             // so the machine's 30 s idle timeout stays testable with
             // injected time (see that module's doc comment).
-            Message::Reveal(message) => match self.reveal.update(message, Instant::now()) {
+            Message::Reveal(message) => match self.update_reveal(message) {
                 Effect::None => Task::none(),
 
                 // The password field lives on every output's surface and
@@ -662,6 +668,15 @@ impl Lockscreen {
                 Task::none()
             }
 
+            // A frame of the wake fade. Arriving redraws the surface; all
+            // that is left to do is to stop the timer once the fade is over.
+            Message::WakeFrame => {
+                if wake::progress(&self.theme, self.wake_started, Instant::now()) >= 1.0 {
+                    self.wake_started = None;
+                }
+                Task::none()
+            }
+
             // A theme event gets the stored theme and nothing else. It cannot
             // reach the reveal state, the typed password or a running PAM
             // attempt, because `follow_theme` is never handed them, and it
@@ -672,6 +687,23 @@ impl Lockscreen {
                 Task::none()
             }
         }
+    }
+
+    /// Hand `message` to the state machine, and start the wake fade when that
+    /// woke the surface (or forget it when the surface went back to rest).
+    ///
+    /// The fade only watches the state: the effect is returned as it came.
+    fn update_reveal(&mut self, message: modules::reveal::Message) -> Effect {
+        let was_awake = self.reveal.is_awake();
+        let now = Instant::now();
+        let effect = self.reveal.update(message, now);
+        if !self.reveal.is_awake() {
+            self.wake_started = None;
+        } else if !was_awake && self.theme.motion.wake.duration > 0 {
+            // A duration of 0 (reduced motion) has nothing to animate.
+            self.wake_started = Some(now);
+        }
+        effect
     }
 
     /// Called once per output (see this file's module doc comment on why
@@ -715,7 +747,20 @@ impl Lockscreen {
         }
 
         if self.reveal.is_awake() {
-            content = content.push(self.reveal.view(&self.theme).map(Message::Reveal));
+            // The wake fade (`modules::wake`): the prompt's colors carry the
+            // opacity, and a wrapper around it the scale. The wrapper stays
+            // when the fade ends, so the widget tree keeps its shape and the
+            // password field its focus and cursor.
+            let progress = wake::progress(&self.theme, self.wake_started, Instant::now());
+            let faded;
+            let theme = if progress < 1.0 {
+                faded = wake::faded(&self.theme, progress);
+                &faded
+            } else {
+                &*self.theme
+            };
+            let prompt = self.reveal.view(theme, progress).map(Message::Reveal);
+            content = content.push(wake::scaled(prompt, wake::scale(&self.theme, progress)));
         }
 
         let centred = container(content)
@@ -791,7 +836,7 @@ impl Lockscreen {
     /// one-line difference (the Escape listener) rather than two copies of a
     /// growing batch that could drift apart.
     ///
-    /// Six things:
+    /// Seven things:
     ///
     /// 1. The clock's minute-aligned tick — a lock surface always shows the
     ///    time.
@@ -816,12 +861,20 @@ impl Lockscreen {
     ///    at-rest surface nothing in the steady state.
     /// 6. The theme watcher, from [`Message::Started`] on. It sleeps until a
     ///    theme file or the desktop's setting changes.
+    /// 7. The wake fade's frames — `Subscription::none()` except while
+    ///    `wake_started` is set, that is for `motion.wake.duration` after the
+    ///    surface wakes.
     fn always_on_subscriptions(&self) -> iced::Subscription<Message> {
         let input = iced::event::listen_with(|event, _status, _window| {
             modules::reveal::event_to_message(&event)
         });
         let warmup = if self.wallpaper_warmup > 0 {
             iced::time::every(WALLPAPER_WARMUP_INTERVAL).map(|_instant| Message::WallpaperWarmed)
+        } else {
+            iced::Subscription::none()
+        };
+        let wake_frames = if self.wake_started.is_some() {
+            iced::time::every(wake::FRAME).map(|_instant| Message::WakeFrame)
         } else {
             iced::Subscription::none()
         };
@@ -840,6 +893,7 @@ impl Lockscreen {
             input.map(Message::Reveal),
             warmup,
             appearance,
+            wake_frames,
         ])
     }
 }
@@ -952,6 +1006,8 @@ enum Message {
     /// nothing, exactly like the clock's `Tick` — arriving is its whole
     /// job.
     WallpaperWarmed,
+    /// A frame of the wake fade is due (see `modules::wake`).
+    WakeFrame,
     /// Sent once, by `boot`. Its arrival means that the lock request has been
     /// made: see [`Lockscreen::follows_theme`].
     Started,
@@ -979,6 +1035,7 @@ impl std::fmt::Debug for Message {
                 if handle.is_some() { "Some(..)" } else { "None" }
             ),
             Message::WallpaperWarmed => f.write_str("WallpaperWarmed"),
+            Message::WakeFrame => f.write_str("WakeFrame"),
             Message::Started => f.write_str("Started"),
             // The name only: a whole `Theme` is hundreds of values.
             Message::Appearance(AppearanceEvent::Changed(theme)) => {
@@ -999,6 +1056,7 @@ mod tests {
     use midgard::theme::{Mode, ResolveOptions, ThemeError, ThemeFile, INDEX_TOML};
     use modules::reveal;
     use std::sync::Mutex;
+    use std::time::Duration;
 
     /// A scratch Midgard config directory, removed on drop. Tests never read
     /// or write the real `~/.config/midgard`.
@@ -1106,6 +1164,7 @@ mod tests {
             wallpaper_warmup: 0,
             clock: modules::clock::Clock,
             reveal: Reveal::new(account, avatar, recorder.clone(), Instant::now()),
+            wake_started: None,
             temperature: Temperature::new(None),
         };
         (app, recorder)
@@ -1309,5 +1368,283 @@ mod tests {
         let before = subscriptions(&app);
         assert!(messages(app.update(Message::Started)).is_empty());
         assert_eq!(subscriptions(&app), before + 1);
+    }
+
+    // ---- The wake fade ----------------------------------------------------
+
+    fn subscription_count(app: &Lockscreen) -> usize {
+        iced::advanced::subscription::into_recipes(app.always_on_subscriptions()).len()
+    }
+
+    /// Move the running fade's start into the past, as if `elapsed` had gone by.
+    fn age_wake(app: &mut Lockscreen, elapsed: Duration) {
+        let started = app.wake_started.expect("a running fade");
+        app.wake_started = started.checked_sub(elapsed);
+    }
+
+    fn progress_of(app: &Lockscreen) -> f32 {
+        wake::progress(&app.theme, app.wake_started, Instant::now())
+    }
+
+    #[test]
+    fn waking_starts_the_fade_and_its_frames_stop_when_it_ends() {
+        let (mut app, _) = lockscreen();
+        let at_rest = subscription_count(&app);
+
+        let _ = send(&mut app, reveal::Message::Woke);
+        assert!(progress_of(&app) < 1.0);
+        // The reveal flow's idle tick, and the fade's frames.
+        assert_eq!(subscription_count(&app), at_rest + 2);
+
+        // A frame during the fade leaves it running.
+        assert!(messages(app.update(Message::WakeFrame)).is_empty());
+        assert!(app.wake_started.is_some());
+
+        let duration = app.theme.motion.wake.duration;
+        age_wake(&mut app, Duration::from_millis(duration.into()));
+        let _ = app.update(Message::WakeFrame);
+        assert_eq!(app.wake_started, None);
+        assert_eq!(subscription_count(&app), at_rest + 1);
+    }
+
+    #[test]
+    fn only_waking_starts_the_fade() {
+        let (mut app, _) = lockscreen();
+        let _ = send(&mut app, reveal::Message::Woke);
+        age_wake(&mut app, Duration::from_secs(1));
+        let _ = app.update(Message::WakeFrame);
+
+        // Further input, and a refused attempt, leave the prompt as it is.
+        let _ = send(&mut app, reveal::Message::Woke);
+        type_password(&mut app, "hunter2");
+        let _ = send(&mut app, reveal::Message::Submitted);
+        let _ = send(&mut app, reveal::Message::Woke);
+        assert_eq!(app.wake_started, None);
+    }
+
+    #[test]
+    fn going_back_to_rest_ends_the_fade_and_the_next_wake_fades_again() {
+        let (mut app, _) = lockscreen();
+        let at_rest = subscription_count(&app);
+        let _ = send(&mut app, reveal::Message::Woke);
+        let _ = send(&mut app, reveal::Message::Dismissed);
+        assert_eq!(app.wake_started, None);
+        assert_eq!(subscription_count(&app), at_rest);
+
+        let _ = send(&mut app, reveal::Message::Woke);
+        assert!(progress_of(&app) < 1.0);
+    }
+
+    fn reduced_motion() -> Arc<Theme> {
+        let index = ThemeFile::from_toml_str(INDEX_TOML).expect("the built-in theme");
+        let options = ResolveOptions {
+            mode: Mode::Dark,
+            reduce_motion: true,
+        };
+        Arc::new(Theme::resolve(&index, options).expect("the built-in theme"))
+    }
+
+    #[test]
+    fn under_reduced_motion_the_wake_is_instant() {
+        let (mut app, _) = lockscreen();
+        app.theme = reduced_motion();
+        let at_rest = subscription_count(&app);
+        let _ = send(&mut app, reveal::Message::Woke);
+        assert_eq!(app.wake_started, None);
+        assert_eq!(progress_of(&app), 1.0);
+        // The idle tick only: no frames.
+        assert_eq!(subscription_count(&app), at_rest + 1);
+    }
+
+    #[test]
+    fn a_theme_change_neither_restarts_nor_hangs_the_fade() {
+        let (mut app, _) = lockscreen();
+        let _ = send(&mut app, reveal::Message::Woke);
+        let started = app.wake_started;
+        send_theme_events(&mut app);
+        assert_eq!(app.wake_started, started);
+
+        // Reduced motion switched on mid-fade ends it at once.
+        let _ = app.update(Message::Appearance(AppearanceEvent::Changed(
+            reduced_motion(),
+        )));
+        assert_eq!(progress_of(&app), 1.0);
+        let _ = app.update(Message::WakeFrame);
+        assert_eq!(app.wake_started, None);
+
+        // A finished fade stays finished, whatever the theme becomes.
+        send_theme_events(&mut app);
+        assert_eq!(progress_of(&app), 1.0);
+    }
+
+    /// No frame ever arrives: any other redraw still draws the whole prompt.
+    #[test]
+    fn a_fade_that_gets_no_frame_still_ends() {
+        let (mut app, _) = lockscreen();
+        let _ = send(&mut app, reveal::Message::Woke);
+        age_wake(&mut app, Duration::from_secs(1));
+        assert_eq!(progress_of(&app), 1.0);
+    }
+
+    // ---- Typing into the drawn prompt during the fade ---------------------
+    //
+    // The app's real `view`, laid out by a software renderer and fed key
+    // events, with iced's widget tree carried from frame to frame as the
+    // runtime does. Losing the field's focus or cursor shows as lost or
+    // misplaced characters.
+
+    use iced::advanced::renderer::Headless;
+    use iced::keyboard;
+    use iced_runtime::user_interface::{Cache, UserInterface};
+
+    struct Screen {
+        renderer: iced::Renderer,
+        cache: Cache,
+    }
+
+    impl Screen {
+        const SIZE: iced::Size = iced::Size::new(800.0, 600.0);
+
+        fn new() -> Self {
+            let renderer = block_on(<iced::Renderer as Headless>::new(
+                iced::Font::DEFAULT,
+                iced::Pixels(16.0),
+                Some("tiny-skia"),
+            ))
+            .expect("the software renderer");
+            Screen {
+                renderer,
+                cache: Cache::default(),
+            }
+        }
+
+        /// Build the current view, run `act` on it, and keep the widget state.
+        fn frame(
+            &mut self,
+            app: &Lockscreen,
+            act: impl FnOnce(
+                &mut UserInterface<'_, Message, iced::Theme, iced::Renderer>,
+                &mut iced::Renderer,
+            ),
+        ) {
+            let cache = std::mem::take(&mut self.cache);
+            let view = app.view(iced::window::Id::unique());
+            let mut ui = UserInterface::build(view, Self::SIZE, cache, &mut self.renderer);
+            act(&mut ui, &mut self.renderer);
+            self.cache = ui.into_cache();
+        }
+
+        fn focus(&mut self, app: &Lockscreen) {
+            use iced::advanced::widget::operation::focusable::focus;
+            self.frame(app, |ui, renderer| {
+                ui.operate(renderer, &mut focus::<()>(reveal::password_input_id()));
+            });
+        }
+
+        /// Press one key, and give the app what the field publishes.
+        fn press(&mut self, app: &mut Lockscreen, key: keyboard::Key, text: Option<&str>) {
+            let event = iced::Event::Keyboard(keyboard::Event::KeyPressed {
+                key: key.clone(),
+                modified_key: key,
+                physical_key: keyboard::key::Physical::Unidentified(
+                    keyboard::key::NativeCode::Unidentified,
+                ),
+                location: keyboard::Location::Standard,
+                modifiers: keyboard::Modifiers::default(),
+                text: text.map(Into::into),
+                repeat: false,
+            });
+            let mut published = Vec::new();
+            self.frame(app, |ui, renderer| {
+                let _ = ui.update(
+                    &[event],
+                    iced::mouse::Cursor::Unavailable,
+                    renderer,
+                    &mut iced::advanced::clipboard::Null,
+                    &mut published,
+                );
+            });
+            for message in published {
+                // The attempt's task is dropped: the recorder has the
+                // password as soon as the attempt starts.
+                let _ = app.update(message);
+            }
+        }
+
+        fn type_char(&mut self, app: &mut Lockscreen, c: &str) {
+            self.press(app, keyboard::Key::Character(c.into()), Some(c));
+        }
+
+        fn draw(&mut self, app: &Lockscreen) {
+            self.frame(app, |ui, renderer| {
+                ui.draw(
+                    renderer,
+                    &app.theme(),
+                    &iced::advanced::renderer::Style::default(),
+                    iced::mouse::Cursor::Unavailable,
+                );
+            });
+        }
+    }
+
+    #[test]
+    fn typing_during_and_after_the_fade_reaches_the_password() {
+        let photo = reveal::Avatar::Photo(image::Handle::from_rgba(2, 2, vec![255; 16]));
+        for avatar in [reveal::Avatar::Initials("TU".into()), photo] {
+            let (mut app, recorder) = lockscreen();
+            let account = auth::Account {
+                username: "test".into(),
+                display_name: "Test User".into(),
+            };
+            app.reveal = Reveal::new(account, avatar, recorder.clone(), Instant::now());
+            // The theme with a wake that scales.
+            app.theme = Arc::new(Theme::classic(Mode::Dark));
+            let mut screen = Screen::new();
+
+            let _ = send(&mut app, reveal::Message::Woke);
+            screen.focus(&app);
+            screen.draw(&app);
+            assert!(progress_of(&app) < 1.0);
+            screen.type_char(&mut app, "a");
+            screen.type_char(&mut app, "c");
+            // Cursor between the two: kept only if the field's state is.
+            screen.press(
+                &mut app,
+                keyboard::Key::Named(keyboard::key::Named::ArrowLeft),
+                None,
+            );
+            age_wake(&mut app, Duration::from_millis(100));
+            screen.draw(&app);
+            screen.type_char(&mut app, "b");
+
+            // The fade ends between two key presses.
+            age_wake(&mut app, Duration::from_secs(1));
+            let _ = app.update(Message::WakeFrame);
+            assert_eq!(app.wake_started, None);
+            screen.draw(&app);
+            screen.type_char(&mut app, "d");
+            screen.press(
+                &mut app,
+                keyboard::Key::Named(keyboard::key::Named::Enter),
+                None,
+            );
+            assert_eq!(recorder.passwords(), ["abdc"]);
+        }
+    }
+
+    /// Enter submits at once, while the prompt is still fading in.
+    #[test]
+    fn the_fade_does_not_delay_submitting_or_unlocking() {
+        let (mut app, recorder) = lockscreen();
+        let _ = send(&mut app, reveal::Message::Woke);
+        type_password(&mut app, "hunter2");
+        let attempt = send(&mut app, reveal::Message::Submitted);
+        assert!(progress_of(&app) < 1.0);
+        assert_eq!(recorder.passwords(), ["hunter2"]);
+        let [answer] = &messages(attempt)[..] else {
+            panic!("expected one answer");
+        };
+        let unlock = messages(app.update(answer.clone()));
+        assert!(matches!(unlock[..], [Message::UnLock]), "{unlock:?}");
     }
 }

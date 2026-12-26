@@ -771,11 +771,30 @@ impl Reveal {
     /// The §7 revealed stack: avatar, display name, password field, and the
     /// error line when there is one. `main.rs` only calls this when
     /// [`Self::is_awake`]; at rest there is nothing here to draw.
-    pub fn view(&self, theme: &Theme) -> Element<'_, Message> {
+    ///
+    /// `opacity` is below 1 only during the wake fade (`modules::wake`), and
+    /// then `theme`'s colors are already faded to it: it is passed for the one
+    /// thing no color reaches, the avatar photo.
+    pub fn view(&self, theme: &Theme, opacity: f32) -> Element<'_, Message> {
         // The whole avatar arm (photo cover-fit, or initials on a disc) lives
         // in `midgard::avatar::view`, so the greeter draws an identical badge.
-        let avatar =
-            midgard::avatar::view(theme, Chrome::Shell, &self.avatar, theme.sizes.avatar_lock);
+        let size = theme.sizes.avatar_lock;
+        let avatar = match &self.avatar {
+            // `avatar::view` has no opacity. While the fade runs, draw the
+            // photo here; the `stack` cuts the cover-fit image to its slot on
+            // the software renderer too.
+            Avatar::Photo(handle) if opacity < 1.0 => iced::widget::stack![
+                iced::widget::Space::new().width(size).height(size),
+                iced::widget::image(handle.clone())
+                    .width(size)
+                    .height(size)
+                    .content_fit(iced::ContentFit::Cover)
+                    .border_radius(theme.geometry.radius.avatar)
+                    .opacity(opacity),
+            ]
+            .into(),
+            avatar => midgard::avatar::view(theme, Chrome::Shell, avatar, size),
+        };
 
         // "IBM Plex Sans — all interface text": the name is in the UI family.
         // `InputLarge` is the role the field below it uses too.
