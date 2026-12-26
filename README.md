@@ -126,13 +126,14 @@ theme = "classic"   # "index" (default) or "classic", or the id of your own them
 mode = "dark"       # "light", "dark" or "auto"
 ```
 
-- The theme is read once, when the lock screen starts. A change while the screen is
-  locked applies the next time.
+- A change of the theme, the mode or the desktop's reduced-motion setting applies at
+  once, also while the screen is locked. It changes only the look: a half-typed password
+  stays, and so does an unlock attempt that is running.
 - Start does not ask the desktop portal, so that it never delays the lock. With
-  `mode = "auto"`, the lock screen therefore uses the theme's default mode, not the
-  system setting.
-- A missing or broken `theme.toml` or theme file never stops the lock screen: it uses
-  the built-in default theme.
+  `mode = "auto"`, the lock screen therefore starts in the theme's default mode, and
+  switches to the system setting as soon as the portal answers.
+- A missing or broken `theme.toml` or theme file never stops the lock screen: at start it
+  uses the built-in default theme, and later it keeps the theme it has.
 
 The [style guide](https://github.com/JorDunn/libmidgard/blob/libmidgard-v2.4.1/design/MIDGARD-STYLE-GUIDE.md#10-configuration) describes the file.
 

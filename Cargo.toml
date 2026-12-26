@@ -163,3 +163,9 @@ ureq = "3"
 # crate to the compiled graph: `zmij` (`serde_json`'s own small integer-
 # formatting helper).
 serde_json = "1"
+
+[dev-dependencies]
+# Runs the `Task`s that `Lockscreen::update` returns, so that tests see which
+# messages (the unlock above all) come out of it. iced uses this crate but does
+# not export `into_stream`. It is already in the tree, so it adds nothing.
+iced_runtime = "0.14"
