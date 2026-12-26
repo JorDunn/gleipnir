@@ -205,7 +205,7 @@ pub fn load(path: &Path) -> Option<Handle> {
         Ok(metadata) => metadata,
         Err(err) => {
             eprintln!(
-                "gleipnir: wallpaper {} is not readable ({err}) — falling back to ink",
+                "gleipnir: wallpaper {} is not readable ({err}) — falling back to the plain background",
                 path.display()
             );
             return None;
@@ -232,7 +232,7 @@ pub fn load(path: &Path) -> Option<Handle> {
         Ok(bytes) => bytes,
         Err(err) => {
             eprintln!(
-                "gleipnir: wallpaper {} is not readable ({err}) — falling back to ink",
+                "gleipnir: wallpaper {} is not readable ({err}) — falling back to the plain background",
                 path.display()
             );
             return None;
@@ -241,7 +241,7 @@ pub fn load(path: &Path) -> Option<Handle> {
 
     let Some(image) = image::load_from_memory(&bytes).ok() else {
         eprintln!(
-            "gleipnir: wallpaper {} could not be decoded as an image — falling back to ink",
+            "gleipnir: wallpaper {} could not be decoded as an image — falling back to the plain background",
             path.display()
         );
         return None;
@@ -251,7 +251,7 @@ pub fn load(path: &Path) -> Option<Handle> {
     let (width, height) = rgba.dimensions();
     if width == 0 || height == 0 {
         eprintln!(
-            "gleipnir: wallpaper {} decoded to an empty image — falling back to ink",
+            "gleipnir: wallpaper {} decoded to an empty image — falling back to the plain background",
             path.display()
         );
         return None;
@@ -426,7 +426,7 @@ pub fn load_task(path: PathBuf) -> Pin<Box<dyn Future<Output = Option<Handle>> +
 /// so the "garbage bytes" unit test below doesn't need a real file on disk.
 ///
 /// `pub(crate)` since Stage 4: `modules::reveal::resolve_avatar` hands this
-/// function to `saola_theme::avatar::Avatar::resolve` as its decoder (the
+/// function to `midgard::avatar::Avatar::resolve` as its decoder (the
 /// design-system crate has no `image` dependency and must not grow one)
 /// rather than re-deriving one, because the
 /// `Handle::from_rgba` choice documented above (the one handle variant

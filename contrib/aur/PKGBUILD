@@ -29,7 +29,7 @@ optdepends=('rosec-bin: unlock the rosec vault automatically on screen unlock'
 # the machine would not lock.
 conflicts=('saola-lockscreen')
 replaces=('saola-lockscreen')
-# git: the saola-theme dependency is a git dependency (pinned to a release
+# git: the libmidgard dependency is a git dependency (pinned to a release
 # tag in Cargo.toml), so `cargo fetch` needs git available.
 makedepends=('cargo' 'git')
 # makepkg enables LTO by default (pacman >= 6.1) by appending -flto=auto to

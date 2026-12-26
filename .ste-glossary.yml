@@ -5,11 +5,11 @@ technical_nouns:
   - feat
   - fix
   - saola
-  - saola-theme
+  - libmidgard
   - saola-panel
   - gleipnir
   - midgard-lockscreen
-  - saola_theme::avatar
+  - midgard::avatar
   - Avatar::MAX_BYTES_DEFAULT
   - avatar
   - avatar_lock

@@ -45,7 +45,7 @@
 //! to the exact same [`LockscreenConfig::default`]:
 //!
 //!   - `wallpaper = "path"` — the §7 wallpaper ground, cover-fit. Falls back
-//!     to the opaque ink surface (the `saola-theme` ink token, not a
+//!     to the opaque ink surface (the theme's shell ground, not a
 //!     hardcoded hex) when unset or unreadable. A locker must always come
 //!     up, so a bad wallpaper path is a degrade, never an error state (see
 //!     `main.rs`'s `load_wallpaper`).
